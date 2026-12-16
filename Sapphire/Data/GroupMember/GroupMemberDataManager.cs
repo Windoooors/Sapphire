@@ -1,5 +1,3 @@
-using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using Luolan.QQBot.Events;
 using Luolan.QQBot.Models;
 using Microsoft.EntityFrameworkCore;
@@ -16,13 +14,16 @@ public class GroupMemberDataManager
 {
     private static readonly TimeSpan FailedApiLookupCooldown = TimeSpan.FromMinutes(10);
 
-    public static GroupMemberDataManager? Instance { get; private set; }
-
     private readonly Lock _cacheLock = new();
-    private readonly Lock _indexLock = new();
-    private readonly Dictionary<string, UserDto> _users = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string GroupOpenId, string UserOpenId), GroupMemberDto> _groupMembers = [];
     private readonly Dictionary<(string GroupOpenId, string MemberOpenId), DateTime> _failedMemberApiLookups = [];
+    private readonly Dictionary<(string GroupOpenId, string UserOpenId), GroupMemberDto> _groupMembers = [];
+    private readonly Lock _indexLock = new();
+    private readonly SemaphoreSlim _marriageWriteSemaphore = new(1, 1);
+
+    private readonly Dictionary<string, Dictionary<string, (string PartnerId, DateTime MarriedAt)>> _pairings =
+        new(StringComparer.Ordinal);
+
+    private readonly Dictionary<string, UserDto> _users = new(StringComparer.Ordinal);
 
     public GroupMemberDataManager()
     {
@@ -41,6 +42,9 @@ public class GroupMemberDataManager
         {
             _groupMembers[(member.GroupOpenId, member.UserOpenId)] = member;
 
+            if (!member.IsInGroup)
+                continue;
+
             if (!UserPool.TryGetValue(member.GroupOpenId, out var pool))
             {
                 pool = new HashSet<string>(StringComparer.Ordinal);
@@ -50,8 +54,14 @@ public class GroupMemberDataManager
             pool.Add(member.UserOpenId);
         }
 
+        InitializePairingsOnStartup(context);
+
         BakeIndexingData();
+
+        Program.Timer.DayChanged += OnDayChanged;
     }
+
+    public static GroupMemberDataManager? Instance { get; private set; }
 
     public Dictionary<string, (string groupId, string userId)[]> AliasToUserIds { get; } = [];
     public Dictionary<(string groupId, string userId), string[]> AliasSearchKeys { get; } = [];
@@ -66,31 +76,144 @@ public class GroupMemberDataManager
     public IReadOnlyDictionary<string, UserDto> Users => _users;
     public IReadOnlyDictionary<(string GroupOpenId, string UserOpenId), GroupMemberDto> GroupMembers => _groupMembers;
 
+    private void InitializePairingsOnStartup(GroupMemberDataContext context)
+    {
+        var dayStart = GetCurrentDayStart();
+
+        context.GroupMemberMarriages.Where(x => x.MarriedAt < dayStart).ExecuteDelete();
+
+        var activeMarriages = context.GroupMemberMarriages.AsNoTracking()
+            .Where(x => x.MarriedAt >= dayStart)
+            .OrderBy(x => x.MarriageId)
+            .ToList();
+
+        var validPairedKeys = new HashSet<(string GroupId, string UserId)>();
+        var invalidMarriageIds = new List<int>();
+
+        foreach (var marriage in activeMarriages)
+        {
+            if (marriage.UserId == marriage.PartnerId ||
+                !_groupMembers.TryGetValue((marriage.GroupId, marriage.UserId), out var userMember) ||
+                !_groupMembers.TryGetValue((marriage.GroupId, marriage.PartnerId), out var partnerMember) ||
+                !userMember.IsInGroup ||
+                !partnerMember.IsInGroup ||
+                validPairedKeys.Contains((marriage.GroupId, marriage.UserId)) ||
+                validPairedKeys.Contains((marriage.GroupId, marriage.PartnerId)))
+            {
+                invalidMarriageIds.Add(marriage.MarriageId);
+                continue;
+            }
+
+            if (!_pairings.TryGetValue(marriage.GroupId, out var groupPairs))
+            {
+                groupPairs = new Dictionary<string, (string PartnerId, DateTime MarriedAt)>(StringComparer.Ordinal);
+                _pairings[marriage.GroupId] = groupPairs;
+            }
+
+            groupPairs[marriage.UserId] = (marriage.PartnerId, marriage.MarriedAt);
+            groupPairs[marriage.PartnerId] = (marriage.UserId, marriage.MarriedAt);
+
+            validPairedKeys.Add((marriage.GroupId, marriage.UserId));
+            validPairedKeys.Add((marriage.GroupId, marriage.PartnerId));
+        }
+
+        if (invalidMarriageIds.Count > 0)
+            context.GroupMemberMarriages.Where(x => invalidMarriageIds.Contains(x.MarriageId)).ExecuteDelete();
+
+        var needsDbPairedSync = false;
+        foreach (var (key, member) in _groupMembers)
+        {
+            var shouldBePaired = validPairedKeys.Contains(key);
+            if (member.IsPaired != shouldBePaired)
+            {
+                member.IsPaired = shouldBePaired;
+                needsDbPairedSync = true;
+            }
+        }
+
+        if (needsDbPairedSync)
+        {
+            context.GroupMembers.Where(x => x.IsPaired)
+                .ExecuteUpdate(s => s.SetProperty(m => m.IsPaired, false));
+
+            foreach (var (groupId, userId) in validPairedKeys)
+                context.GroupMembers
+                    .Where(x => x.GroupOpenId == groupId && x.UserOpenId == userId)
+                    .ExecuteUpdate(s => s.SetProperty(m => m.IsPaired, true));
+        }
+    }
+
+    private void OnDayChanged()
+    {
+        _ = ResetAllPairingsAsync();
+    }
+
+    public async Task ResetAllPairingsAsync()
+    {
+        await _marriageWriteSemaphore.WaitAsync();
+        try
+        {
+            lock (_cacheLock)
+            {
+                foreach (var member in _groupMembers.Values)
+                    member.IsPaired = false;
+
+                _pairings.Clear();
+            }
+
+            await using var context = new GroupMemberDataContext();
+            await context.GroupMembers
+                .Where(x => x.IsPaired)
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.IsPaired, false));
+
+            await context.GroupMemberMarriages.ExecuteDeleteAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to reset daily marriage pairings at UtcDayTickTime");
+        }
+        finally
+        {
+            _marriageWriteSemaphore.Release();
+        }
+    }
+
+    private static DateTime GetCurrentDayStart()
+    {
+        var now = DateTime.UtcNow;
+        var dayStart = now.Date.Add(SpEnvironmentHandler.Environment.Sapphire.UtcDayTickTime.ToTimeSpan());
+        return now < dayStart ? dayStart.AddDays(-1) : dayStart;
+    }
+
     public async Task RememberFromMessageAsync(MessageEventBase context)
     {
         var author = context.Message.Author;
+        if (author?.Bot == true)
+            return;
+
         var groupOpenId = CommandBase.IsGroupMessage(context) ? context.Message.GroupOpenId : null;
 
         var userOpenId = ResolveUserOpenId(author);
-        if (string.IsNullOrWhiteSpace(userOpenId))
+        if (string.IsNullOrWhiteSpace(userOpenId) || Program.BotSessionHandler.IsBotUser(userOpenId))
             return;
 
         var avatarOpenId = FirstNonEmpty(author?.UserOpenId, author?.MemberOpenId, author?.Id, userOpenId);
         var avatarUrl = FirstNonEmpty(author?.Avatar, BuildDefaultAvatarUrl(avatarOpenId));
         var userName = author?.Username;
-        
-        await CacheAndPersistUserAsync(userOpenId, userName, avatarUrl);
+
+        var nickname = (context.RawData?.TryGetProperty("author", out var authorElement) ?? false) &&
+                       authorElement.TryGetProperty("member_nickname", out var prop)
+            ? prop.GetString()
+            : context.Message.Member?.Nick;
+
+        await CacheAndPersistUserAsync(userOpenId, userName, avatarUrl, nickname);
 
         if (!string.IsNullOrWhiteSpace(groupOpenId))
         {
-            var nickname = (context.RawData?.TryGetProperty("author", out var authorElement) ?? false) &&
-                           authorElement.TryGetProperty("member_nickname", out var prop)
-                ? prop.GetString()
-                : null;
-            
             var groupMemberOpenId = FirstNonEmpty(author?.MemberOpenId, author?.Id, userOpenId);
             var groupNickname = FirstNonEmpty(nickname, userName);
-            await CacheAndPersistGroupMemberAsync(groupOpenId, userOpenId, groupMemberOpenId, groupNickname);
+            await CacheAndPersistGroupMemberAsync(
+                groupOpenId, userOpenId, groupMemberOpenId, groupNickname, true);
         }
     }
 
@@ -175,25 +298,19 @@ public class GroupMemberDataManager
         string groupOpenId,
         string userOpenId,
         string? groupMemberOpenId = null,
-        string? groupNickname = null)
+        string? groupNickname = null,
+        bool markInGroup = false)
     {
         if (string.IsNullOrWhiteSpace(groupOpenId) || string.IsNullOrWhiteSpace(userOpenId))
             return;
 
         string resolvedMemberOpenId;
         string resolvedNickname;
+        bool resolvedInGroup;
         var shouldPersist = false;
 
         lock (_cacheLock)
         {
-            if (!UserPool.TryGetValue(groupOpenId, out var pool))
-            {
-                pool = new HashSet<string>(StringComparer.Ordinal);
-                UserPool[groupOpenId] = pool;
-            }
-
-            pool.Add(userOpenId);
-
             _groupMembers.TryGetValue((groupOpenId, userOpenId), out var existing);
 
             resolvedMemberOpenId = !string.IsNullOrWhiteSpace(groupMemberOpenId)
@@ -206,6 +323,19 @@ public class GroupMemberDataManager
                 ? Truncate(groupNickname, 256)
                 : existing?.GroupNickname ?? string.Empty;
 
+            resolvedInGroup = markInGroup || (existing?.IsInGroup ?? true);
+
+            if (resolvedInGroup)
+            {
+                if (!UserPool.TryGetValue(groupOpenId, out var pool))
+                {
+                    pool = new HashSet<string>(StringComparer.Ordinal);
+                    UserPool[groupOpenId] = pool;
+                }
+
+                pool.Add(userOpenId);
+            }
+
             if (existing == null)
             {
                 _groupMembers[(groupOpenId, userOpenId)] = new GroupMemberDto
@@ -213,14 +343,19 @@ public class GroupMemberDataManager
                     GroupOpenId = Truncate(groupOpenId, 256),
                     UserOpenId = Truncate(userOpenId, 256),
                     GroupMemberOpenId = resolvedMemberOpenId,
-                    GroupNickname = resolvedNickname
+                    GroupNickname = resolvedNickname,
+                    IsInGroup = resolvedInGroup,
+                    IsPaired = false
                 };
                 shouldPersist = true;
             }
-            else if (existing.GroupMemberOpenId != resolvedMemberOpenId || existing.GroupNickname != resolvedNickname)
+            else if (existing.GroupMemberOpenId != resolvedMemberOpenId ||
+                     existing.GroupNickname != resolvedNickname ||
+                     existing.IsInGroup != resolvedInGroup)
             {
                 existing.GroupMemberOpenId = resolvedMemberOpenId;
                 existing.GroupNickname = resolvedNickname;
+                existing.IsInGroup = resolvedInGroup;
                 shouldPersist = true;
             }
         }
@@ -241,13 +376,16 @@ public class GroupMemberDataManager
                     GroupOpenId = Truncate(groupOpenId, 256),
                     UserOpenId = Truncate(userOpenId, 256),
                     GroupMemberOpenId = resolvedMemberOpenId,
-                    GroupNickname = resolvedNickname
+                    GroupNickname = resolvedNickname,
+                    IsInGroup = resolvedInGroup,
+                    IsPaired = false
                 });
             }
             else
             {
                 dbMember.GroupMemberOpenId = resolvedMemberOpenId;
                 dbMember.GroupNickname = resolvedNickname;
+                dbMember.IsInGroup = resolvedInGroup;
             }
 
             await context.SaveChangesAsync();
@@ -257,6 +395,307 @@ public class GroupMemberDataManager
             Log.Error(ex, "Failed to persist cached group member {UserOpenId} in {GroupOpenId}",
                 userOpenId, groupOpenId);
         }
+    }
+
+    public async Task MarkMemberLeftGroupAsync(string groupOpenId, string userOpenId)
+    {
+        if (string.IsNullOrWhiteSpace(groupOpenId) || string.IsNullOrWhiteSpace(userOpenId))
+            return;
+
+        await _marriageWriteSemaphore.WaitAsync();
+        try
+        {
+            string? unpairedPartnerId = null;
+            var changed = false;
+
+            lock (_cacheLock)
+            {
+                if (UserPool.TryGetValue(groupOpenId, out var pool) && pool.Remove(userOpenId))
+                    changed = true;
+
+                if (_groupMembers.TryGetValue((groupOpenId, userOpenId), out var member))
+                    if (member.IsInGroup || member.IsPaired)
+                    {
+                        member.IsInGroup = false;
+                        member.IsPaired = false;
+                        changed = true;
+                    }
+
+                if (_pairings.TryGetValue(groupOpenId, out var groupPairs) &&
+                    groupPairs.TryGetValue(userOpenId, out var pairing))
+                {
+                    unpairedPartnerId = pairing.PartnerId;
+                    groupPairs.Remove(userOpenId);
+                    groupPairs.Remove(unpairedPartnerId);
+                    if (groupPairs.Count == 0)
+                        _pairings.Remove(groupOpenId);
+
+                    if (_groupMembers.TryGetValue((groupOpenId, unpairedPartnerId), out var partnerMember))
+                        partnerMember.IsPaired = false;
+
+                    changed = true;
+                }
+            }
+
+            if (!changed)
+                return;
+
+            await using var context = new GroupMemberDataContext();
+
+            await context.GroupMembers
+                .Where(x => x.GroupOpenId == groupOpenId && x.UserOpenId == userOpenId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(m => m.IsInGroup, false)
+                    .SetProperty(m => m.IsPaired, false));
+
+            if (!string.IsNullOrEmpty(unpairedPartnerId))
+                await context.GroupMembers
+                    .Where(x => x.GroupOpenId == groupOpenId && x.UserOpenId == unpairedPartnerId)
+                    .ExecuteUpdateAsync(s => s.SetProperty(m => m.IsPaired, false));
+
+            await context.GroupMemberMarriages
+                .Where(x => x.GroupId == groupOpenId && (x.UserId == userOpenId || x.PartnerId == userOpenId))
+                .ExecuteDeleteAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to persist left-group status for {UserOpenId} in {GroupOpenId}",
+                userOpenId, groupOpenId);
+        }
+        finally
+        {
+            _marriageWriteSemaphore.Release();
+        }
+    }
+
+    public async Task<string?> TryGetActivePartnerAsync(string groupOpenId, string userOpenId)
+    {
+        var dayStart = GetCurrentDayStart();
+        var needsReset = false;
+        string? partnerId = null;
+
+        lock (_cacheLock)
+        {
+            if (_pairings.TryGetValue(groupOpenId, out var groupPairs) &&
+                groupPairs.TryGetValue(userOpenId, out var pairing))
+            {
+                if (pairing.MarriedAt < dayStart)
+                    needsReset = true;
+                else
+                    partnerId = pairing.PartnerId;
+            }
+        }
+
+        if (needsReset)
+        {
+            await ResetAllPairingsAsync();
+            return null;
+        }
+
+        return partnerId;
+    }
+
+    public async Task<(bool Succeeded, string? PartnerOpenId)> TryCreatePairingAsync(
+        string groupOpenId,
+        string userOpenId,
+        string candidateOpenId)
+    {
+        if (string.IsNullOrWhiteSpace(groupOpenId) ||
+            string.IsNullOrWhiteSpace(userOpenId) ||
+            string.IsNullOrWhiteSpace(candidateOpenId) ||
+            userOpenId == candidateOpenId)
+            return (false, null);
+
+        await _marriageWriteSemaphore.WaitAsync();
+        try
+        {
+            var marriedAt = DateTime.UtcNow;
+
+            lock (_cacheLock)
+            {
+                // If caller was concurrently paired by another member while verifying, return that active partner!
+                if (_pairings.TryGetValue(groupOpenId, out var existingGroupPairs) &&
+                    existingGroupPairs.TryGetValue(userOpenId, out var existingPair))
+                    return (true, existingPair.PartnerId);
+
+                if (!_groupMembers.TryGetValue((groupOpenId, userOpenId), out var userMember) ||
+                    !_groupMembers.TryGetValue((groupOpenId, candidateOpenId), out var candidateMember) ||
+                    !userMember.IsInGroup ||
+                    !candidateMember.IsInGroup ||
+                    userMember.IsPaired ||
+                    candidateMember.IsPaired)
+                    return (false, null);
+
+                userMember.IsPaired = true;
+                candidateMember.IsPaired = true;
+
+                if (!_pairings.TryGetValue(groupOpenId, out var groupPairs))
+                {
+                    groupPairs = new Dictionary<string, (string PartnerId, DateTime MarriedAt)>(StringComparer.Ordinal);
+                    _pairings[groupOpenId] = groupPairs;
+                }
+
+                groupPairs[userOpenId] = (candidateOpenId, marriedAt);
+                groupPairs[candidateOpenId] = (userOpenId, marriedAt);
+            }
+
+            await using var context = new GroupMemberDataContext();
+
+            await context.GroupMembers
+                .Where(x => x.GroupOpenId == groupOpenId &&
+                            (x.UserOpenId == userOpenId || x.UserOpenId == candidateOpenId))
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.IsPaired, true));
+
+            await context.GroupMemberMarriages.AddAsync(new GroupMemberMarriageDto
+            {
+                GroupId = Truncate(groupOpenId, 256),
+                UserId = Truncate(userOpenId, 256),
+                PartnerId = Truncate(candidateOpenId, 256),
+                MarriedAt = marriedAt
+            });
+
+            await context.SaveChangesAsync();
+
+            return (true, candidateOpenId);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to persist marriage pairing in {GroupOpenId} between {UserA} and {UserB}",
+                groupOpenId, userOpenId, candidateOpenId);
+            return (false, null);
+        }
+        finally
+        {
+            _marriageWriteSemaphore.Release();
+        }
+    }
+
+    public string[] GetInGroupCandidateIds(string groupOpenId, string excludeUserOpenId, bool unpairedOnly)
+    {
+        lock (_cacheLock)
+        {
+            var list = new List<string>();
+            foreach (var member in _groupMembers.Values)
+            {
+                if (member.GroupOpenId != groupOpenId ||
+                    !member.IsInGroup ||
+                    member.UserOpenId == excludeUserOpenId ||
+                    Program.BotSessionHandler.IsBotUser(member.UserOpenId))
+                    continue;
+
+                if (unpairedOnly && member.IsPaired)
+                    continue;
+
+                list.Add(member.UserOpenId);
+            }
+
+            return list.ToArray();
+        }
+    }
+
+    public bool IsMemberMarkedInGroup(string groupOpenId, string userOpenId)
+    {
+        lock (_cacheLock)
+        {
+            return _groupMembers.TryGetValue((groupOpenId, userOpenId), out var member) && member.IsInGroup;
+        }
+    }
+
+    public bool IsMemberKnownLeftGroup(string groupOpenId, string userOpenId)
+    {
+        lock (_cacheLock)
+        {
+            return _groupMembers.TryGetValue((groupOpenId, userOpenId), out var member) && !member.IsInGroup;
+        }
+    }
+
+    public string? GetGroupMemberOpenId(string groupOpenId, string userOpenId)
+    {
+        lock (_cacheLock)
+        {
+            if (_groupMembers.TryGetValue((groupOpenId, userOpenId), out var member) &&
+                !string.IsNullOrWhiteSpace(member.GroupMemberOpenId))
+                return member.GroupMemberOpenId;
+
+            return null;
+        }
+    }
+
+    public List<string> MatchExactNamesInGroup(string groupOpenId, string searchKey, bool excludeLeftMembers)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(groupOpenId) || string.IsNullOrWhiteSpace(searchKey))
+            return result;
+
+        lock (_cacheLock)
+        {
+            foreach (var member in _groupMembers.Values)
+            {
+                if (member.GroupOpenId != groupOpenId)
+                    continue;
+
+                if (excludeLeftMembers && !member.IsInGroup)
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(member.GroupNickname) &&
+                    string.Equals(member.GroupNickname, searchKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Add(member.UserOpenId);
+                    continue;
+                }
+
+                if (_users.TryGetValue(member.UserOpenId, out var user) &&
+                    !string.IsNullOrWhiteSpace(user.UserName) &&
+                    string.Equals(user.UserName, searchKey, StringComparison.OrdinalIgnoreCase))
+                    result.Add(member.UserOpenId);
+            }
+        }
+
+        return result;
+    }
+
+    public bool MatchesBlurredNameInGroup(
+        string groupOpenId,
+        string userOpenId,
+        string rawLowerKey,
+        string normalizedLowerKey,
+        bool excludeLeftMembers)
+    {
+        lock (_cacheLock)
+        {
+            if (!_groupMembers.TryGetValue((groupOpenId, userOpenId), out var member))
+                return false;
+
+            if (excludeLeftMembers && !member.IsInGroup)
+                return false;
+
+            if (MatchesNameField(member.GroupNickname, rawLowerKey, normalizedLowerKey))
+                return true;
+
+            if (_users.TryGetValue(userOpenId, out var user) &&
+                MatchesNameField(user.UserName, rawLowerKey, normalizedLowerKey))
+                return true;
+
+            return false;
+        }
+    }
+
+    private static bool MatchesNameField(string? candidate, string rawLowerKey, string normalizedLowerKey)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+            return false;
+
+        if (candidate.Contains(rawLowerKey, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (normalizedLowerKey.Length > 0)
+        {
+            var normalizedCandidate = SearchHelper.NormalizeCjkString(candidate);
+            if (normalizedCandidate.Contains(normalizedLowerKey, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
     }
 
     public async Task<string?> GetNicknameAsync(string userOpenId, string groupOpenId, bool forceGroupNickname = false)
@@ -427,36 +866,14 @@ public class GroupMemberDataManager
         return false;
     }
 
-    public async Task RemoveUserFromPool(string userId, string groupId)
+    public Task RemoveUserFromPool(string userId, string groupId)
     {
-        var removed = false;
-
-        lock (_cacheLock)
-        {
-            if (UserPool.TryGetValue(groupId, out var group) && group.Remove(userId))
-                removed = true;
-
-            if (_groupMembers.Remove((groupId, userId)))
-                removed = true;
-        }
-
-        if (!removed)
-            return;
-
-        await using var context = new GroupMemberDataContext();
-        var findResult = await context.GroupMembers
-            .FirstOrDefaultAsync(x => x.GroupOpenId == groupId && x.UserOpenId == userId);
-
-        if (findResult == null)
-            return;
-
-        context.GroupMembers.Remove(findResult);
-        await context.SaveChangesAsync();
+        return MarkMemberLeftGroupAsync(groupId, userId);
     }
 
     public Task AddUserToPool(string userId, string groupId)
     {
-        return CacheAndPersistGroupMemberAsync(groupId, userId, userId, null);
+        return CacheAndPersistGroupMemberAsync(groupId, userId, userId, markInGroup: true);
     }
 
     private async Task<string?> TryFetchAndCacheGroupMemberNameAsync(
@@ -483,7 +900,7 @@ public class GroupMemberDataManager
             if (!string.IsNullOrWhiteSpace(member?.Username))
             {
                 await CacheAndPersistGroupMemberAsync(
-                    groupOpenId, userOpenId, resolvedMemberOpenId, member.Username);
+                    groupOpenId, userOpenId, resolvedMemberOpenId, member.Username, true);
                 await CacheAndPersistUserAsync(
                     userOpenId, member.Username, BuildDefaultAvatarUrl(resolvedMemberOpenId));
                 return member.Username;
@@ -623,12 +1040,5 @@ public class GroupMemberDataManager
     private static string Truncate(string value, int maxLength)
     {
         return value.Length <= maxLength ? value : value[..maxLength];
-    }
-
-    private static string? GetNicknameFromRawData(string rawData)
-    {
-        var node =JsonNode.Parse(rawData);
-        if (node == null) return null;
-        return node["author"]?["member_nickname"]?.GetValue<string>();
     }
 }

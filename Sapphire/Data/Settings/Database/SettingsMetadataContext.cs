@@ -7,7 +7,10 @@ namespace Sapphire.Data.Settings.Database;
 
 public class SettingsMetadataContextFactory : IDesignTimeDbContextFactory<SettingsMetadataContext>
 {
-    public SettingsMetadataContext CreateDbContext(string[] args) => new();
+    public SettingsMetadataContext CreateDbContext(string[] args)
+    {
+        return new SettingsMetadataContext();
+    }
 }
 
 public class SettingsMetadataContext : DbContext

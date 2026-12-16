@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json;
 using Luolan.QQBot.Events;
 using Sapphire.Data.Wck.Dtos;

@@ -19,6 +19,11 @@ public class Timer : IDisposable
     {
         _triggerTimeUtc = triggerTimeUtc;
 
+        var now = DateTime.UtcNow;
+        var today = DateOnly.FromDateTime(now);
+        var triggerToday = now.Date.Add(_triggerTimeUtc.ToTimeSpan());
+        _lastTriggeredDate = now >= triggerToday ? today : today.AddDays(-1);
+
         _timer = new System.Threading.Timer(Check, null, checkInterval, checkInterval);
     }
 

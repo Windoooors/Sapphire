@@ -1,4 +1,3 @@
-using System.Text;
 using Luolan.QQBot.Events;
 
 namespace Sapphire.Commands.GroupMemberCommands;

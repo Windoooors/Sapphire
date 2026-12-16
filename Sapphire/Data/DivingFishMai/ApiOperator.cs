@@ -13,6 +13,7 @@ namespace Sapphire.Data.DivingFishMai;
 public static class ApiOperator
 {
     private static readonly Lock CredentialsLock = new();
+
     private static readonly Dictionary<string, (string Token, DateTime ExpiresAt)> UserCredentials =
         new(StringComparer.Ordinal);
 

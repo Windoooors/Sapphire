@@ -13,9 +13,9 @@ public class MaiCommand : MaiCommandBase
         DirectCommandHeads = [];
         SubCommands =
         [
-            new SearchCommand(), new AliasCommand(), new BindCommand(), new UpdateScoreCommand(), new InfoCommand(),
-            new BestListCommand(), new WckSessionLoginCommand(), new WckSessionLogoutCommand(), new ExportCommand(),
-            new ToleranceCommand()
+            new SearchCommand(), new AliasCommand(), new BindCommand(), new UpdateScoreCommand(), new UpsertCommand(),
+            new InfoCommand(), new BestListCommand(), new WckSessionLoginCommand(), new WckSessionLogoutCommand(),
+            new ExportCommand(), new ToleranceCommand()
         ];
     }
 

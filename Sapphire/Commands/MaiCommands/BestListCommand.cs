@@ -218,11 +218,15 @@ public class BestListCommand : MaiCommandBase
                     .CompareTo(a.Record.PlayCount);
 
             if (useFit)
-                return MaiDataManager.GetRating(b.Song.Charts[b.ChartIndex].FitLevel ?? 0, b.Record.Score)
-                    .CompareTo(MaiDataManager.GetRating(a.Song.Charts[a.ChartIndex].FitLevel ?? 0, a.Record.Score));
+                return MaiDataManager.GetRating(b.Song.Charts[b.ChartIndex].FitLevel ?? 0, b.Record.Score,
+                        b.Record.ClearState is ClearState.AllPerfect or ClearState.AllPerfectPlus)
+                    .CompareTo(MaiDataManager.GetRating(a.Song.Charts[a.ChartIndex].FitLevel ?? 0, a.Record.Score,
+                        a.Record.ClearState is ClearState.AllPerfect or ClearState.AllPerfectPlus));
 
-            return MaiDataManager.GetRating(b.Song.SapphireId, b.ChartIndex, b.Record.Score, useJpLevel)
-                .CompareTo(MaiDataManager.GetRating(a.Song.SapphireId, a.ChartIndex, a.Record.Score, useJpLevel));
+            return MaiDataManager.GetRating(b.Song.SapphireId, b.ChartIndex, b.Record.Score,
+                    b.Record.ClearState is ClearState.AllPerfect or ClearState.AllPerfectPlus, useJpLevel)
+                .CompareTo(MaiDataManager.GetRating(a.Song.SapphireId, a.ChartIndex, a.Record.Score,
+                    a.Record.ClearState is ClearState.AllPerfect or ClearState.AllPerfectPlus, useJpLevel));
         };
 
         var recordsOldSorted = GetTopRecords(userRecords,
@@ -235,7 +239,8 @@ public class BestListCommand : MaiCommandBase
                     : env.CnLastestVersionIndexes;
 
                 return !indexes.Any(x => songVersion >= x) &&
-                       filter(i, r, song, chartIndex);
+                       filter(i, r, song, chartIndex) && ((useJpLevel && (song.AvailableInJp ?? false)) ||
+                                                          (!useJpLevel && (song.AvailableInCn ?? false)));
             }, comparison);
         var recordsNewSorted = GetTopRecords(userRecords,
             (i, r, song, chartIndex) =>
@@ -244,7 +249,9 @@ public class BestListCommand : MaiCommandBase
                 var indexes = useJpLevel
                     ? env.JpLastestVersionIndexes
                     : env.CnLastestVersionIndexes;
-                return indexes.Contains(songVersion) && filter(i, r, song, chartIndex);
+                return indexes.Contains(songVersion) && filter(i, r, song, chartIndex) &&
+                       ((useJpLevel && (song.AvailableInJp ?? false)) ||
+                        (!useJpLevel && (song.AvailableInCn ?? false)));
             }, comparison, 15);
 
         var queryTime = DateTime.UtcNow - startTime;

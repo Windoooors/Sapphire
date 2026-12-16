@@ -474,7 +474,10 @@ public static class InfoImageGenerator
                 new TextOptions(ColorPalette.RegularFont.CreateFont(32f)) { Dpi = 96 }).Bounds.Width;
             canvas.DrawText(levelTextOption, $"等级 {levelText}",
                 Brushes.Solid(ColorPalette.FontColor), null);
-            var ratingText = MaiDataManager.GetRating((useJp ? chart.JpLevel : chart.CnLevel) ?? 0, playRecord.Score)
+            var ap = playRecord.ClearState is ClearState.AllPerfect or ClearState.AllPerfectPlus;
+
+            var ratingText = MaiDataManager
+                .GetRating((useJp ? chart.JpLevel : chart.CnLevel) ?? 0, playRecord.Score, ap)
                 .ToString();
             var ratingTextOption = new RichTextOptions(ColorPalette.RegularFont.CreateFont(32f))
             {

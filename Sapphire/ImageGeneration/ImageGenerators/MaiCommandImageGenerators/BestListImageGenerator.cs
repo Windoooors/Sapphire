@@ -100,13 +100,15 @@ public static class BestListImageGenerator
                     {
                         var chart = MaiDataManager.Instance?.SapphireIdToSong[y.Item1 / 5 + 1].Charts[y.Item1 % 5];
 
+                        var ap = y.Item2.ClearState is ClearState.AllPerfect or ClearState.AllPerfectPlus;
+
                         return MaiDataManager.GetRating(
                             (useFit
                                 ? chart?.FitLevel
                                 : useJpLevel
                                     ? chart?.JpLevel
                                     : chart?.CnLevel) ?? 0,
-                            y.Item2.Score);
+                            y.Item2.Score, ap);
                     }
                 );
 
@@ -114,13 +116,15 @@ public static class BestListImageGenerator
                     {
                         var chart = MaiDataManager.Instance?.SapphireIdToSong[y.Item1 / 5 + 1].Charts[y.Item1 % 5];
 
+                        var ap = y.Item2.ClearState is ClearState.AllPerfect or ClearState.AllPerfectPlus;
+
                         return MaiDataManager.GetRating(
                             (useFit
                                 ? chart?.FitLevel
                                 : useJpLevel
                                     ? chart?.JpLevel
                                     : chart?.CnLevel) ?? 0,
-                            y.Item2.Score);
+                            y.Item2.Score, ap);
                     }
                 );
 
@@ -266,12 +270,15 @@ public static class BestListImageGenerator
 
                 ImageGeneratorFunctions.DrawSimpleText(y, ColorPalette.NormalFont, 15.7f, "评分", new PointF(512, 66.7f),
                     HorizontalAlignment.Right, 0.5f);
+
+                var ap = maiPlayRecord.ClearState is ClearState.AllPerfect or ClearState.AllPerfectPlus;
+
                 ImageGeneratorFunctions.DrawSimpleText(y, ColorPalette.RegularFont, 18.9f, MaiDataManager.GetRating(
                         (useFit
                             ? song.Charts[levelIndex].FitLevel
                             : useJpLevel
                                 ? song.Charts[levelIndex].JpLevel
-                                : song.Charts[levelIndex].CnLevel) ?? 0, maiPlayRecord.Score).ToString(),
+                                : song.Charts[levelIndex].CnLevel) ?? 0, maiPlayRecord.Score, ap).ToString(),
                     new PointF(512, 86.9f),
                     HorizontalAlignment.Right);
 

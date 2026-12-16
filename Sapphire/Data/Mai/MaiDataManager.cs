@@ -10,6 +10,7 @@ namespace Sapphire.Data.Mai;
 public class MaiDataManager
 {
     private readonly Lock _indexLock = new();
+    private readonly SemaphoreSlim _userRecordWriteSemaphore = new(1, 1);
 
     public MaiDataManager()
     {
@@ -49,22 +50,84 @@ public class MaiDataManager
 
     public async Task<bool> InsertUserPlayRecords(MaiPlayRecord[] records, string userId)
     {
-        await using var context = new MaiUserDataContext();
-        var findResult = await context.MaiUserPlayRecords.FirstOrDefaultAsync(x => x.UserId == userId);
-
-        if (findResult == null)
+        await _userRecordWriteSemaphore.WaitAsync();
+        try
         {
-            findResult = new MaiUserPlayRecordDto
+            await using var context = new MaiUserDataContext();
+            var findResult = await context.MaiUserPlayRecords.FirstOrDefaultAsync(x => x.UserId == userId);
+
+            if (findResult == null)
             {
-                UserId = userId
-            };
-            await context.MaiUserPlayRecords.AddAsync(findResult);
+                findResult = new MaiUserPlayRecordDto
+                {
+                    UserId = userId
+                };
+                await context.MaiUserPlayRecords.AddAsync(findResult);
+            }
+
+            findResult.Data = MaiPlayRecordBlobHelper.ToBlob(records);
+
+            await context.SaveChangesAsync();
+            return true;
         }
+        finally
+        {
+            _userRecordWriteSemaphore.Release();
+        }
+    }
 
-        findResult.Data = MaiPlayRecordBlobHelper.ToBlob(records);
+    public async Task<(bool Succeeded, MaiPlayRecord UpdatedRecord)> UpsertUserPlayRecordAsync(
+        string userId,
+        int sapphireId,
+        int levelIndex,
+        Func<MaiPlayRecord, (bool Valid, MaiPlayRecord Record)> updater)
+    {
+        if (sapphireId <= 0 || levelIndex is < 0 or >= 5)
+            return (false, default);
 
-        await context.SaveChangesAsync();
-        return true;
+        var targetIndex = (sapphireId - 1) * 5 + levelIndex;
+
+        await _userRecordWriteSemaphore.WaitAsync();
+        try
+        {
+            await using var context = new MaiUserDataContext();
+            var findResult = await context.MaiUserPlayRecords.FirstOrDefaultAsync(x => x.UserId == userId);
+
+            var existingRecords = findResult?.Data is { Length: > 0 } existingBytes
+                ? DecodeUserPlayRecords(existingBytes)
+                : ReadOnlySpan<MaiPlayRecord>.Empty;
+
+            var currentRecord = targetIndex < existingRecords.Length
+                ? existingRecords[targetIndex]
+                : new MaiPlayRecord { ClearState = ClearState.NotPlayed, SyncState = SyncState.Empty };
+
+            var (valid, updatedRecord) = updater(currentRecord);
+            if (!valid)
+                return (false, default);
+
+            var requiredLength = Math.Max(existingRecords.Length, targetIndex + 1);
+            var buffer = new MaiPlayRecord[requiredLength];
+            existingRecords.CopyTo(buffer);
+            buffer[targetIndex] = updatedRecord;
+
+            if (findResult == null)
+            {
+                findResult = new MaiUserPlayRecordDto
+                {
+                    UserId = userId
+                };
+                await context.MaiUserPlayRecords.AddAsync(findResult);
+            }
+
+            findResult.Data = MaiPlayRecordBlobHelper.ToBlob(buffer);
+            await context.SaveChangesAsync();
+
+            return (true, updatedRecord);
+        }
+        finally
+        {
+            _userRecordWriteSemaphore.Release();
+        }
     }
 
     public async Task<byte[]?> GetUserPlayRecordsInBytesAsync(string userId)
@@ -119,7 +182,6 @@ public class MaiDataManager
                 .ToDictionary(g => g.Key, g => g.ToArray());
 
             foreach (var aliasGroup in AliasList.GroupBy(x => x.Alias.ToLower()))
-            {
                 AliasToSongs.TryAdd(
                     aliasGroup.Key,
                     [
@@ -127,7 +189,6 @@ public class MaiDataManager
                             .Select(y => SapphireIdToSong.GetValueOrDefault(y.Song.SapphireId, y.Song))
                             .Distinct()
                     ]);
-            }
 
             foreach (var alias in AliasList)
                 AliasIdToAlias.TryAdd(alias.AliasId, alias);
@@ -301,13 +362,13 @@ public class MaiDataManager
         }
     }
 
-    public static int GetRating(int chartRating, uint achievement)
+    public static int GetRating(int chartRating, uint achievement, bool ap)
     {
         return (int)(chartRating * GetRatingFactor(achievement) * (achievement > 1005000 ? 1005000 : achievement) /
-                     100000000f);
+                     100000000f) + (ap ? 1 : 0);
     }
 
-    public static int GetRating(int sapphireId, int levelIndex, uint achievement, bool useJpLevel = false)
+    public static int GetRating(int sapphireId, int levelIndex, uint achievement, bool ap, bool useJpLevel = false)
     {
         if (Instance == null || !Instance.SapphireIdToSong.TryGetValue(sapphireId, out var song))
             return 0;
@@ -318,7 +379,7 @@ public class MaiDataManager
         var level = (useJpLevel ? song.Charts[levelIndex].JpLevel : song.Charts[levelIndex].CnLevel) ?? 0;
 
         return (int)(level * GetRatingFactor(achievement) * (achievement > 1005000 ? 1005000 : achievement) /
-                     100000000f);
+                     100000000f) + (ap ? 1 : 0);
     }
 
     private static float GetRatingFactor(uint achievement)

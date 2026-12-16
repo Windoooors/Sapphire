@@ -7,7 +7,10 @@ namespace Sapphire.Data.Mai.Database;
 
 public class MaiUserDataContextFactory : IDesignTimeDbContextFactory<MaiUserDataContext>
 {
-    public MaiUserDataContext CreateDbContext(string[] args) => new();
+    public MaiUserDataContext CreateDbContext(string[] args)
+    {
+        return new MaiUserDataContext();
+    }
 }
 
 public class MaiUserDataContext : DbContext

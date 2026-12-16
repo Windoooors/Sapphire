@@ -78,6 +78,18 @@ public static class SettingsItems
         },
         new()
         {
+            Name = "舞萌单曲成绩更新",
+            Items =
+            [
+                new SettingsItem
+                {
+                    DisplayName = "启用",
+                    Identifier = "mai_upsert.enabled"
+                }
+            ]
+        },
+        new()
+        {
             Name = "舞萌分数导出",
             Items =
             [
@@ -219,6 +231,7 @@ public static class SettingsItems
         { "mai_b50.enabled", true },
         { "mai_bind.enabled", true },
         { "mai_update.enabled", true },
+        { "mai_upsert.enabled", true },
         { "mai_wck_login.enabled", true },
         { "mai_wck_logout.enabled", true },
         { "mai_export.enabled", true },
@@ -229,7 +242,7 @@ public static class SettingsItems
         { "group_member_alias.enabled", true },
         { "rape.enabled", true },
         { "gay_factor.enabled", true },
-        { "whoami.enabled", true },
+        { "whoami.enabled", true }
     };
 }
 

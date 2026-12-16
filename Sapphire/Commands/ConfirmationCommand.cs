@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using Luolan.QQBot.Events;
 using Sapphire.Environments;
-using Sapphire.Environments.SubEnvironments;
 
 namespace Sapphire.Commands;
 
@@ -20,7 +19,7 @@ public class ConfirmationCommand : CommandBase
     {
         if (context.Message.Author == null || context.Message.Content == null)
             return;
-        
+
         var id = context.Message.Author.Id;
         if (string.IsNullOrEmpty(id) || !Items.TryGetValue(id, out var item))
             return;

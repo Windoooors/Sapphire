@@ -74,18 +74,24 @@ public abstract class CommandBase
         foreach (var subCommand in SubCommands) await subCommand.ReceiveDirectly(context);
     }
 
-    public static string? GetChatId(MessageEventBase context) => context switch
+    public static string? GetChatId(MessageEventBase context)
     {
-        GroupAtMessageCreateEvent or GroupMessageCreateEvent => context.Message.GroupOpenId,
-        C2CMessageCreateEvent => context.Message.Author?.UnionOpenId ?? context.Message.Author?.UserOpenId ??
-            context.Message.Author?.MemberOpenId ?? context.Message.Author?.Id,
-        _ => null
-    };
+        return context switch
+        {
+            GroupAtMessageCreateEvent or GroupMessageCreateEvent => context.Message.GroupOpenId,
+            C2CMessageCreateEvent => context.Message.Author?.UnionOpenId ?? context.Message.Author?.UserOpenId ??
+                context.Message.Author?.MemberOpenId ?? context.Message.Author?.Id,
+            _ => null
+        };
+    }
 
-    public static string? GetUserId(MessageEventBase context) => context.Message.Author?.UnionOpenId ??
-                                                                 context.Message.Author?.UserOpenId ??
-                                                                 context.Message.Author?.MemberOpenId ??
-                                                                 context.Message.Author?.Id;
+    public static string? GetUserId(MessageEventBase context)
+    {
+        return context.Message.Author?.UnionOpenId ??
+               context.Message.Author?.UserOpenId ??
+               context.Message.Author?.MemberOpenId ??
+               context.Message.Author?.Id;
+    }
 
     protected async Task SendUserIdNullError(MessageEventBase context)
     {
@@ -126,6 +132,11 @@ public abstract class CommandBase
     public static async Task SendUnpermittedError(MessageEventBase context)
     {
         await SendMessage(context, "您无权执行该命令");
+    }
+
+    public static async Task SendHelpMessage(MessageEventBase context)
+    {
+        await SendMessage(context, "请访问 https://setchin.com/sapphire/docs 以查看帮助");
     }
 
     public void OnExitCall()
@@ -457,7 +468,9 @@ public abstract class CommandBase
         var span = image.AsSpan().Trim();
 
         if (span.StartsWith("base64://", StringComparison.OrdinalIgnoreCase))
+        {
             span = span["base64://".Length..];
+        }
         else if (span.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
             var commaIndex = span.IndexOf(',');

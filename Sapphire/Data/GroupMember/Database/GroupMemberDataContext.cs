@@ -7,7 +7,10 @@ namespace Sapphire.Data.GroupMember.Database;
 
 public class GroupMemberDataContextFactory : IDesignTimeDbContextFactory<GroupMemberDataContext>
 {
-    public GroupMemberDataContext CreateDbContext(string[] args) => new();
+    public GroupMemberDataContext CreateDbContext(string[] args)
+    {
+        return new GroupMemberDataContext();
+    }
 }
 
 public class GroupMemberDataContext : DbContext
@@ -25,6 +28,8 @@ public class GroupMemberDataContext : DbContext
         var memberEntityBuilder = modelBuilder.Entity<GroupMemberDto>();
         memberEntityBuilder.HasKey(x => x.MemberId);
         memberEntityBuilder.HasIndex(x => new { x.GroupOpenId, x.UserOpenId }).IsUnique();
+        memberEntityBuilder.Property(x => x.IsInGroup).HasDefaultValue(true);
+        memberEntityBuilder.Property(x => x.IsPaired).HasDefaultValue(false);
 
         var marriageEntityBuilder = modelBuilder.Entity<GroupMemberMarriageDto>();
         marriageEntityBuilder.HasKey(x => x.MarriageId);

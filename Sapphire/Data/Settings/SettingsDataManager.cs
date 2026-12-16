@@ -64,11 +64,8 @@ public class SettingsDataManager
         await using var context = new SettingsMetadataContext();
         var settingsItem = await context.SettingsItems.FindAsync(isGroup, chatId, identifier);
         if (settingsItem != null)
-        {
             settingsItem.Value = value;
-        }
         else
-        {
             await context.SettingsItems.AddAsync(new SettingsStorageItemDto
             {
                 Identifier = identifier,
@@ -76,7 +73,6 @@ public class SettingsDataManager
                 IsGroup = isGroup,
                 Value = value
             });
-        }
 
         await context.SaveChangesAsync();
     }

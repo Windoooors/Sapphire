@@ -59,7 +59,8 @@ public class GroupMemberAliasCommand : GroupMemberCommandBase
         var userId = userIds[0];
         var nickname = await GetNickname(userId, groupId) ?? "未知";
 
-        if (!(GroupMemberDataManager.Instance?.UserIdToAliases.TryGetValue((groupId, userId), out var aliases) ?? false))
+        if (!(GroupMemberDataManager.Instance?.UserIdToAliases.TryGetValue((groupId, userId), out var aliases) ??
+              false))
         {
             await SendMessage(context, $"用户 {nickname} ({userId}) 没有昵称");
             return;

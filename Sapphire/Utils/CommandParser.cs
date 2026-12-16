@@ -24,8 +24,8 @@ public class CommandParser(
     };
 
     private readonly Lock _dedupLock = new();
-    private readonly Queue<string> _seenMessageOrder = new();
     private readonly HashSet<string> _seenMessageIds = new(StringComparer.Ordinal);
+    private readonly Queue<string> _seenMessageOrder = new();
 
     public async Task ParseAndExecute(MessageEventBase context)
     {
@@ -50,7 +50,7 @@ public class CommandParser(
             var tokens = Tokenize(commandLine);
             if (tokens.Count == 0)
                 return;
-            
+
             var (matchedCmd, consumedTokens) = MatchCommand(tokens);
             if (matchedCmd == null)
                 return;

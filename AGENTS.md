@@ -8,7 +8,7 @@ Sapphire 是一个 QQ 机器人（群聊 + 私聊），通过 `Luolan.QQBot` 接
 
 - 舞萌 DX（maimai）：歌曲/别名检索、歌曲信息图、B50 图、成绩查询与更新、DivingFish 绑定与导出、华立 WCK 登录与成绩拉取、谱面容错查询。
 - 中二节奏（Chunithm）：曲目数据（功能仍在搭建）。
-- 群友：别名、搜索（娶群友、透群友待基于官方 API 重新实现）。
+- 群友：别名、搜索、娶群友、透群友。
 - 娱乐/工具：Ping、Gay 指数、计基助手（IEEE 754 浮点与整数进制转换）、按群/按人设置开关。
 
 技术栈：.NET 11（`net11.0`）、C#（file-scoped namespace、nullable、collection expressions）、`Luolan.QQBot` 1.6.0、EF Core 11 + PostgreSQL（Npgsql）、Tomlyn（TOML 配置）、Serilog（控制台 + 按天滚动文件）、SixLabors.ImageSharp 4（绘图）。

@@ -111,7 +111,7 @@ public class AliasCommand : MaiCommandBase
             await SendMessage(context, "未找到指定的别名");
             return;
         }
-        
+
         var userId = GetUserId(context);
         if (userId == null)
         {
