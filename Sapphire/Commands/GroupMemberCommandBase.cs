@@ -1,7 +1,5 @@
 using System.Text;
-using EleCho.GoCqHttpSdk;
-using EleCho.GoCqHttpSdk.Action;
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Commands.GroupMemberCommands;
 using Sapphire.Data.GroupMember;
 
@@ -11,114 +9,118 @@ public abstract class GroupMemberCommandBase : CommandBase
 {
     protected static GroupMemberDataManager? DataManager;
 
-    public static bool TryGetUsers(CqMessagePostContext context, string key, out long[]? userIds)
+    public static bool TryGetUsers(MessageEventBase context, string key, out string[]? userIds)
     {
-        if (GroupMemberDataManager.Instance == null)
+        var manager = GroupMemberDataManager.Instance;
+        if (manager == null)
         {
             userIds = null;
             return false;
         }
 
-        if (context is CqGroupMessagePostContext groupContext)
+        var trimmedKey = key.Trim();
+        if (string.IsNullOrEmpty(trimmedKey))
         {
-            var result = MatchExact(key);
+            userIds = [];
+            return true;
+        }
+
+        var groupId = IsGroupMessage(context) ? GetChatId(context) : null;
+
+        if (TryExtractMentionOpenId(context, trimmedKey, groupId, out var mentionedUserId))
+        {
+            userIds = [mentionedUserId];
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(groupId))
+        {
+            var result = MatchExact(trimmedKey, groupId);
             if (result.Count > 0)
             {
                 userIds = result.ToArray();
                 return true;
             }
 
-            var predicate = GroupMemberSearchCommand.CreateMemberAliasPredicate(key, groupContext.GroupId);
-            result.AddRange(
-                GroupMemberDataManager.Instance.AliasedUserIds.Where(predicate).Select(x => x.userId) ?? []);
+            var predicate = GroupMemberSearchCommand.CreateMemberAliasPredicate(trimmedKey, groupId);
+            result.AddRange(manager.AliasedUserIds.Where(predicate).Select(x => x.userId));
 
             if (result.Count > 0)
             {
-                userIds = result.ToArray();
+                userIds = result.Distinct(StringComparer.Ordinal).ToArray();
                 return true;
             }
         }
 
-        if (long.TryParse(key, out var id))
+        if (manager.TryResolveKnownUserOpenId(trimmedKey, groupId, out var resolvedUserOpenId))
         {
-            userIds = [id];
+            userIds = [resolvedUserOpenId];
+            return true;
+        }
+
+        if (IsLikelyOpenId(trimmedKey))
+        {
+            userIds = [trimmedKey];
             return true;
         }
 
         userIds = [];
         return true;
 
-        List<long> MatchExact(string searchKey)
+        List<string> MatchExact(string searchKey, string targetGroupId)
         {
-            var result = new List<long>();
+            var result = new List<string>();
 
-            if (GroupMemberDataManager.Instance?.AliasToUserIds.TryGetValue(
-                    searchKey.ToLower(), out var value) ?? false)
-                result.AddRange(value.Where(x => x.groupId == groupContext.GroupId)
+            if (manager.AliasToUserIds.TryGetValue(searchKey.ToLower(), out var value))
+                result.AddRange(value
+                    .Where(x => x.groupId == targetGroupId)
                     .Select(x => x.userId));
 
-            return result.Distinct().ToList();
+            return result.Distinct(StringComparer.Ordinal).ToList();
         }
     }
 
-    public static async Task<string?> GetNickname(long id, long groupId, bool forceGroupNickname = false)
+    public static async Task<string?> GetNickname(string id, string groupId, bool forceGroupNickname = false)
     {
-        if (Program.BotSessionHandler.Session == null)
+        if (GroupMemberDataManager.Instance == null)
             return null;
 
-        var memberInformation = await Program.BotSessionHandler.Session.GetGroupMemberInformationAsync(groupId, id);
+        return await GroupMemberDataManager.Instance.GetNicknameAsync(id, groupId, forceGroupNickname);
+    }
 
-        if (!forceGroupNickname)
-            if (memberInformation == null || memberInformation.Status == CqActionStatus.Failed)
-                return await GetNickname(id);
-
-        if (memberInformation == null || memberInformation.Status == CqActionStatus.Failed)
+    public static async Task<string?> GetNickname(string id)
+    {
+        if (GroupMemberDataManager.Instance == null)
             return null;
 
-        var nickname = memberInformation.GroupNickname == ""
-            ? memberInformation.Nickname
-            : memberInformation.GroupNickname;
-
-        return nickname;
+        return await GroupMemberDataManager.Instance.GetNicknameAsync(id);
     }
 
-    public static async Task<string?> GetNickname(long id)
+    protected static async Task SendMemberNotFoundError(MessageEventBase context)
     {
-        if (Program.BotSessionHandler.Session == null)
-            return null;
-
-        var memberInformation = await Program.BotSessionHandler.Session.GetStrangerInformationAsync(id);
-
-        if (memberInformation == null || memberInformation.Status == CqActionStatus.Failed) return null;
-
-        var nickname = memberInformation.Nickname;
-        return nickname;
+        await SendMessage(context, "未找到匹配的用户");
     }
 
-    protected static async Task SendMemberNotFoundError(CqMessagePostContext context)
+    protected static async Task<string> BuildMemberListString(
+        IEnumerable<string> users,
+        string commandHint,
+        string hint,
+        string groupId)
     {
-        await SendMessage(context, ["未找到匹配的用户"]);
-    }
-
-    protected static async Task<string> BuildMemberListString(IEnumerable<long> users, string commandHint, string hint,
-        long groupId)
-    {
-        var userSet = users.ToHashSet();
-
+        var userSet = users.ToHashSet(StringComparer.Ordinal);
         var count = userSet.Count;
 
-        if (count == 0) return "未找到符合条件的用户";
+        if (count == 0)
+            return "未找到符合条件的用户";
 
-        if (count > 50) return "匹配的用户数量过多，请缩小查询范围";
+        if (count > 50)
+            return "匹配的用户数量过多，请缩小查询范围";
 
         var stringBuilder = new StringBuilder("找到了如下用户：\n");
 
         foreach (var userId in userSet)
         {
-            var nickName = await GetNickname(userId, groupId);
-
-            if (nickName == null) continue;
-
+            var nickName = await GetNickname(userId, groupId) ?? "未知";
             stringBuilder.AppendLine($"{nickName} ({userId})");
         }
 
@@ -127,8 +129,60 @@ public abstract class GroupMemberCommandBase : CommandBase
         return stringBuilder.ToString().Trim();
     }
 
-    protected async Task SendWrongContextMessage(CqMessagePostContext context)
+    protected static async Task SendWrongContextMessage(MessageEventBase context)
     {
-        await SendMessage(context, ["该功能仅支持在群聊中使用"]);
+        await SendMessage(context, "该功能仅支持在群聊中使用");
+    }
+
+    private static bool TryExtractMentionOpenId(
+        MessageEventBase context,
+        string rawKey,
+        string? groupId,
+        out string userOpenId)
+    {
+        userOpenId = string.Empty;
+        if (!rawKey.StartsWith("<@", StringComparison.Ordinal) || !rawKey.EndsWith('>'))
+            return false;
+
+        var inner = rawKey[2..^1];
+        if (inner.StartsWith('!'))
+            inner = inner[1..];
+
+        inner = inner.Trim();
+        if (string.IsNullOrEmpty(inner))
+            return false;
+
+        if (context.Message.Mentions is { Count: > 0 } mentions)
+            foreach (var mention in mentions)
+                if (mention.Id == inner ||
+                    mention.MemberOpenId == inner ||
+                    mention.UserOpenId == inner ||
+                    mention.UnionOpenId == inner)
+                {
+                    userOpenId = mention.UnionOpenId ?? mention.UserOpenId ?? mention.MemberOpenId ?? mention.Id ?? inner;
+                    return true;
+                }
+
+        if (GroupMemberDataManager.Instance != null &&
+            GroupMemberDataManager.Instance.TryResolveKnownUserOpenId(inner, groupId, out var knownId))
+        {
+            userOpenId = knownId;
+            return true;
+        }
+
+        userOpenId = inner;
+        return true;
+    }
+
+    private static bool IsLikelyOpenId(string value)
+    {
+        if (value.Length is < 16 or > 256)
+            return false;
+
+        foreach (var c in value)
+            if (!char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_')
+                return false;
+
+        return true;
     }
 }

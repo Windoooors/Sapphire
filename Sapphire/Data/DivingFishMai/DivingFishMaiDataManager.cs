@@ -15,7 +15,7 @@ public class DivingFishMaiDataManager
 
     public static DivingFishMaiDataManager? Instance { get; private set; }
 
-    public async Task<bool> UploadUserRecordsAsync(DfUserRecordUploadDto[] userRecords, long userId)
+    public async Task<bool> UploadUserRecordsAsync(DfUserRecordUploadDto[] userRecords, string userId)
     {
         var env = ApiOperator.GetEnvironment();
 
@@ -23,12 +23,10 @@ public class DivingFishMaiDataManager
 
         var response = await ApiOperator.PostWithCredentials(url, JsonContent.Create(userRecords), userId);
 
-        if (response.statusCode != HttpStatusCode.OK || response.result == null) return false;
-
-        return true;
+        return response.statusCode == HttpStatusCode.OK && response.result != null;
     }
 
-    public async Task<BindingUrlResponseDto?> GetBindUserUrlAsync(long userId)
+    public async Task<BindingUrlResponseDto?> GetBindUserUrlAsync(string userId)
     {
         var env = ApiOperator.GetEnvironment();
 
@@ -45,27 +43,27 @@ public class DivingFishMaiDataManager
 
         using var requestContent = new FormUrlEncodedContent(requestBody);
 
-        using var result = await Program.HttpClient.PostAsync($"{env.DivingFishAuthUrl}/oauth/device_authorization",
+        using var result = await Program.HttpClient.PostAsync(
+            $"{env.DivingFishAuthUrl}/oauth/device_authorization",
             requestContent);
 
-        if (result.StatusCode != HttpStatusCode.OK) return null;
+        if (result.StatusCode != HttpStatusCode.OK)
+            return null;
 
         var content = await result.Content.ReadAsStringAsync();
 
         try
         {
-            var contentObject = JsonSerializer.Deserialize<BindingUrlResponseDto>(content);
-            return contentObject;
+            return JsonSerializer.Deserialize<BindingUrlResponseDto>(content);
         }
         catch (Exception e)
         {
             Log.Error(e, "Error occurred while deserializing DivingFish binding response content");
-
             return null;
         }
     }
 
-    public async Task<DfUserRecordsDto?> GetUserPlayRecordsAsync(long userId)
+    public async Task<DfUserRecordsDto?> GetUserPlayRecordsAsync(string userId)
     {
         var env = ApiOperator.GetEnvironment();
 
@@ -73,17 +71,17 @@ public class DivingFishMaiDataManager
 
         var response = await ApiOperator.GetWithCredentials(url, userId);
 
-        if (response.statusCode != HttpStatusCode.OK || response.result == null) return null;
+        if (response.statusCode != HttpStatusCode.OK || response.result == null)
+            return null;
+
         try
         {
-            var result = JsonSerializer.Deserialize<DfUserRecordsDto>(response.result);
-            return result;
+            return JsonSerializer.Deserialize<DfUserRecordsDto>(response.result);
         }
         catch (Exception e)
         {
             Log.Error(e, "Error occurred when trying to deserialize user record data from DivingFish");
+            return null;
         }
-
-        return null;
     }
 }

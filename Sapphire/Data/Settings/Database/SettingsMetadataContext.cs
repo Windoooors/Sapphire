@@ -1,8 +1,14 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Design;
 using Sapphire.Data.Settings.Dtos;
 using Sapphire.Environments;
 
 namespace Sapphire.Data.Settings.Database;
+
+public class SettingsMetadataContextFactory : IDesignTimeDbContextFactory<SettingsMetadataContext>
+{
+    public SettingsMetadataContext CreateDbContext(string[] args) => new();
+}
 
 public class SettingsMetadataContext : DbContext
 {

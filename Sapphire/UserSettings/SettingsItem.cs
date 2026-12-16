@@ -207,18 +207,6 @@ public static class SettingsItems
                     Identifier = "gay_factor.enabled"
                 }
             ]
-        },
-        new()
-        {
-            Name = "杂项",
-            Items =
-            [
-                new SettingsItem
-                {
-                    DisplayName = "简介指令",
-                    Identifier = "lite_commands.enabled"
-                }
-            ]
         }
     ];
 
@@ -226,7 +214,6 @@ public static class SettingsItems
     {
         { "mai_search.enabled", true },
         { "ping.enabled", true },
-        { "lite_commands.enabled", true },
         { "mai_info.enabled", true },
         { "mai_alias.enabled", true },
         { "mai_b50.enabled", true },
@@ -235,6 +222,7 @@ public static class SettingsItems
         { "mai_wck_login.enabled", true },
         { "mai_wck_logout.enabled", true },
         { "mai_export.enabled", true },
+        { "mai_tolerance.enabled", true },
         { "group_member_search.enabled", true },
         { "ics.enabled", true },
         { "marry.enabled", true },

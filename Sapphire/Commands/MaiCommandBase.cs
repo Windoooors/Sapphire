@@ -1,5 +1,5 @@
 using System.Text;
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Commands.MaiCommands;
 using Sapphire.Data.DivingFishMai;
 using Sapphire.Data.Mai;
@@ -227,9 +227,9 @@ public abstract class MaiCommandBase : CommandBase
         return stringBuilder.ToString().Trim();
     }
 
-    protected static async Task SendSongNotFoundError(CqMessagePostContext context)
+    protected static async Task SendSongNotFoundError(MessageEventBase context)
     {
-        await SendMessage(context, ["未找到匹配的乐曲"]);
+        await SendMessage(context, "未找到匹配的乐曲");
     }
 
     protected static string NormalizeSongNameString(MaiSongDto song)
@@ -244,13 +244,13 @@ public abstract class MaiCommandBase : CommandBase
         return stringBuilder.ToString().Trim();
     }
 
-    public static async Task SendUnauthorizedError(CqMessagePostContext context)
+    public static async Task SendUnauthorizedError(MessageEventBase context)
     {
-        await SendMessage(context, ["您未授权"]);
+        await SendMessage(context, "您未授权");
     }
 
-    public static async Task SendNotLoggedInError(CqMessagePostContext context)
+    public static async Task SendNotLoggedInError(MessageEventBase context)
     {
-        await SendMessage(context, ["您未登录"]);
+        await SendMessage(context, "您未登录");
     }
 }

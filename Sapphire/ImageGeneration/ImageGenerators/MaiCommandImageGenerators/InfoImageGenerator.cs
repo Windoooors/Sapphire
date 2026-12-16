@@ -93,9 +93,16 @@ public static class InfoImageGenerator
         });
     }
 
-    public static async Task<string> Generate(MaiSongDto song, MaiPlayRecord[]? records, long? userId, string? userName,
+    public static async Task<string> Generate(MaiSongDto song, MaiPlayRecord[]? records, string? userId,
+        string? userName,
         bool? useJp)
     {
+        using var userAvatar = records != null && userId != null
+            ? await ImageGeneratorFunctions.GetUserAvatarAsync(userId)
+            : null;
+        if (userAvatar != null && (userAvatar.Width != 100 || userAvatar.Height != 100))
+            userAvatar.Mutate(y => y.Resize(100, 100));
+
         using var backgroundImage = new Image<Rgba32>(1440, 2180, ColorPalette.BackgroundColor.ToPixel<Rgba32>());
         backgroundImage.Mutate(processCtx =>
         {
@@ -336,15 +343,8 @@ public static class InfoImageGenerator
             processCtx.DrawImage(cover, new Point(104, 280),
                 1);
 
-            if (records != null && userId != null)
-            {
-                using var userAvatar = ImageGeneratorFunctions.GetUserAvatar((long)userId);
-
-                if (userAvatar.Width != 100 || userAvatar.Height != 100)
-                    userAvatar.Mutate(y => y.Resize(100, 100));
-
+            if (userAvatar != null)
                 processCtx.DrawImage(userAvatar, new Point(1222, 117), 1f);
-            }
         });
 
         return await ImageGeneratorFunctions.ToBase64Async(backgroundImage);

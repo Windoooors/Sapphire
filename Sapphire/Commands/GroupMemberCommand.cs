@@ -1,3 +1,4 @@
+using Luolan.QQBot.Events;
 using Sapphire.Commands.GroupMemberCommands;
 using Sapphire.Data.GroupMember;
 
@@ -9,8 +10,13 @@ public class GroupMemberCommand : GroupMemberCommandBase
     {
         CommandHeads = ["group", "group-member", "gm"];
         DirectCommandHeads = [];
-        SubCommands =
-            [new GroupMemberAliasCommand(), new GroupMemberSearchCommand(), new RapeCommand(), new MarryCommand()];
+        SubCommands = [new GroupMemberAliasCommand(), new GroupMemberSearchCommand()];
+    }
+
+    protected override async Task ProcessDirectly(MessageEventBase context)
+    {
+        if (GroupMemberDataManager.Instance != null)
+            await GroupMemberDataManager.Instance.RememberFromMessageAsync(context);
     }
 
     public override void Initialize()

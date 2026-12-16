@@ -1,5 +1,5 @@
 using System.Text;
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Data.GroupMember;
 using Sapphire.Utils;
 
@@ -15,15 +15,16 @@ public class GroupMemberSearchCommand : GroupMemberCommandBase
         ActivationSettingsIdentifier = "group_member_search.enabled";
     }
 
-    protected override async Task ProcessWithArguments(CommandContext commandContext, CqMessagePostContext context)
+    protected override async Task ProcessWithArguments(CommandContext commandContext, MessageEventBase context)
     {
-        if (context is not CqGroupMessagePostContext groupMessageContext)
+        if (!IsGroupMessage(context))
         {
             await SendWrongContextMessage(context);
             return;
         }
 
-        if (GroupMemberDataManager.Instance == null)
+        var groupId = GetChatId(context);
+        if (GroupMemberDataManager.Instance == null || string.IsNullOrWhiteSpace(groupId))
         {
             await SendUnknownError(context);
             return;
@@ -31,42 +32,48 @@ public class GroupMemberSearchCommand : GroupMemberCommandBase
 
         if (string.IsNullOrEmpty(commandContext.Argument))
         {
-            await SendMessage(context, ["请指定查询范围"]);
+            await SendMessage(context, "请指定查询范围");
             return;
         }
 
-        var aliasPredicate = CreateMemberAliasPredicate(commandContext.Argument, groupMessageContext.GroupId);
-
+        var aliasPredicate = CreateMemberAliasPredicate(commandContext.Argument, groupId);
         var searchResult = GroupMemberDataManager.Instance.AliasedUserIds.Where(aliasPredicate);
 
-        await SendMessage(context, [await BuildSearchResultString(searchResult)]);
+        await SendMessage(context, await BuildSearchResultString(searchResult));
     }
 
-    public static Func<(long groupId, long userId), bool> CreateMemberAliasPredicate(string? value, long groupId)
+    public static Func<(string groupId, string userId), bool> CreateMemberAliasPredicate(string? value, string groupId)
     {
-        if (value?.Length == 0) return _ => true;
+        if (value?.Length == 0)
+            return x => x.groupId == groupId;
 
-        var inputKey = SearchHelper.NormalizeCjkString(value ?? "");
+        var inputKey = SearchHelper.NormalizeCjkString(value ?? "").ToLowerInvariant();
+        if (inputKey.Length == 0)
+            return x => x.groupId == groupId;
 
-        return x => (GroupMemberDataManager.Instance?.AliasSearchKeys[x]
-            .Any(y => y.Contains(inputKey.ToLower())) ?? false) && x.groupId == groupId;
+        return x => x.groupId == groupId &&
+                    (GroupMemberDataManager.Instance?.AliasSearchKeys.TryGetValue(x, out var keys) ?? false) &&
+                    keys.Any(y => y.Contains(inputKey, StringComparison.Ordinal));
     }
 
-    private static async Task<string> BuildSearchResultString(IEnumerable<(long groupId, long userId)> userIds)
+    private static async Task<string> BuildSearchResultString(IEnumerable<(string groupId, string userId)> userIds)
     {
         var idSet = userIds.ToHashSet();
-
         var count = idSet.Count;
 
-        if (count == 0) return "未搜索到符合条件的用户";
+        if (count == 0)
+            return "未搜索到符合条件的用户";
 
-        if (count > 50) return "结果过多，请缩小查询范围";
+        if (count > 50)
+            return "结果过多，请缩小查询范围";
 
         var stringBuilder = new StringBuilder("找到了如下用户：\n");
 
         foreach (var valueTuple in idSet)
-            stringBuilder.AppendLine(
-                $"{await GetNickname(valueTuple.userId, valueTuple.groupId)} ({valueTuple.userId})");
+        {
+            var nickname = await GetNickname(valueTuple.userId, valueTuple.groupId) ?? "未知";
+            stringBuilder.AppendLine($"{nickname} ({valueTuple.userId})");
+        }
 
         return stringBuilder.ToString().Trim();
     }

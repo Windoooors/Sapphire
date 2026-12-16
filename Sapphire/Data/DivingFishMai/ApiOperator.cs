@@ -12,23 +12,22 @@ namespace Sapphire.Data.DivingFishMai;
 
 public static class ApiOperator
 {
-    private static readonly Dictionary<long, (string, DateTime)> UserCredentials = [];
+    private static readonly Lock CredentialsLock = new();
+    private static readonly Dictionary<string, (string Token, DateTime ExpiresAt)> UserCredentials =
+        new(StringComparer.Ordinal);
 
-    public static async Task<(string? result, HttpStatusCode? statusCode)> PostWithCredentials(string url,
-        Dictionary<string, string> requestBody, long userId, bool write = false)
+    public static async Task<(string? result, HttpStatusCode? statusCode)> PostWithCredentials(
+        string url,
+        Dictionary<string, string> requestBody,
+        string userId,
+        bool write = false)
     {
-        if (!UserCredentials.TryGetValue(userId, out var userCredential) ||
-            DateTime.UtcNow >= userCredential.Item2)
-        {
-            var bound = await FetchUserCredentialAsync(userId);
-            if (!bound) return (null, null);
-
-            userCredential = UserCredentials[userId];
-        }
+        var token = await GetValidTokenAsync(userId);
+        if (token == null)
+            return (null, null);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
-
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", userCredential.Item1);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Content = new FormUrlEncodedContent(requestBody);
 
         using var response = await Program.HttpClient.SendAsync(request);
@@ -37,21 +36,17 @@ public static class ApiOperator
         return (stringResult, response.StatusCode);
     }
 
-    public static async Task<(string? result, HttpStatusCode? statusCode)> PostWithCredentials(string url,
-        HttpContent requestContent, long userId)
+    public static async Task<(string? result, HttpStatusCode? statusCode)> PostWithCredentials(
+        string url,
+        HttpContent requestContent,
+        string userId)
     {
-        if (!UserCredentials.TryGetValue(userId, out var userCredential) ||
-            DateTime.UtcNow >= userCredential.Item2)
-        {
-            var bound = await FetchUserCredentialAsync(userId);
-            if (!bound) return (null, null);
-
-            userCredential = UserCredentials[userId];
-        }
+        var token = await GetValidTokenAsync(userId);
+        if (token == null)
+            return (null, null);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
-
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", userCredential.Item1);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Content = requestContent;
 
         using var response = await Program.HttpClient.SendAsync(request);
@@ -60,20 +55,16 @@ public static class ApiOperator
         return (stringResult, response.StatusCode);
     }
 
-    public static async Task<(string? result, HttpStatusCode? statusCode)> GetWithCredentials(string url, long userId)
+    public static async Task<(string? result, HttpStatusCode? statusCode)> GetWithCredentials(
+        string url,
+        string userId)
     {
-        if (!UserCredentials.TryGetValue(userId, out var userCredential) ||
-            DateTime.UtcNow >= userCredential.Item2)
-        {
-            var bound = await FetchUserCredentialAsync(userId);
-            if (!bound) return (null, null);
-
-            userCredential = UserCredentials[userId];
-        }
+        var token = await GetValidTokenAsync(userId);
+        if (token == null)
+            return (null, null);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", userCredential.Item1);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         using var response = await Program.HttpClient.SendAsync(request);
         var stringResult = await response.Content.ReadAsStringAsync();
@@ -81,10 +72,26 @@ public static class ApiOperator
         return (stringResult, response.StatusCode);
     }
 
-    private static async Task<bool> FetchUserCredentialAsync(long userId)
+    private static async Task<string?> GetValidTokenAsync(string userId)
+    {
+        lock (CredentialsLock)
+        {
+            if (UserCredentials.TryGetValue(userId, out var cached) && DateTime.UtcNow < cached.ExpiresAt)
+                return cached.Token;
+        }
+
+        if (!await FetchUserCredentialAsync(userId))
+            return null;
+
+        lock (CredentialsLock)
+        {
+            return UserCredentials.TryGetValue(userId, out var updated) ? updated.Token : null;
+        }
+    }
+
+    private static async Task<bool> FetchUserCredentialAsync(string userId)
     {
         var env = GetEnvironment();
-
         var refString = GetUserRefString(userId);
 
         var requestContent = new Dictionary<string, string>
@@ -96,10 +103,11 @@ public static class ApiOperator
             ["subject"] = "ref:" + refString
         };
 
-        using var response = await Program.HttpClient.PostAsync($"{env.DivingFishAuthUrl}/oauth/token",
-            new FormUrlEncodedContent(requestContent));
+        using var formContent = new FormUrlEncodedContent(requestContent);
+        using var response = await Program.HttpClient.PostAsync($"{env.DivingFishAuthUrl}/oauth/token", formContent);
 
-        if (response.StatusCode != HttpStatusCode.OK) return false;
+        if (response.StatusCode != HttpStatusCode.OK)
+            return false;
 
         var responseContentString = await response.Content.ReadAsStringAsync();
 
@@ -111,8 +119,11 @@ public static class ApiOperator
 
             var item = (contentObject.AccessToken, DateTime.UtcNow.AddSeconds(contentObject.ExpiresIn - 30));
 
-            if (!UserCredentials.TryAdd(userId, item))
+            lock (CredentialsLock)
+            {
                 UserCredentials[userId] = item;
+            }
+
             return true;
         }
         catch (Exception e)
@@ -127,10 +138,9 @@ public static class ApiOperator
         return SpEnvironmentHandler.Environment.DivingFish;
     }
 
-    public static string GetUserRefString(long userId)
+    public static string GetUserRefString(string userId)
     {
-        var bytes =
-            Encoding.UTF8.GetBytes(SpEnvironmentHandler.Environment.DivingFish.ClientId + userId);
+        var bytes = Encoding.UTF8.GetBytes(SpEnvironmentHandler.Environment.DivingFish.ClientId + userId);
         var hash = SHA256.HashData(bytes);
         return Convert.ToHexString(hash).ToLower();
     }

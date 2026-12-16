@@ -1,7 +1,10 @@
+using Sapphire.Data.GroupMember;
+using Serilog;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace Sapphire.ImageGeneration;
 
@@ -40,36 +43,48 @@ public static class ImageGeneratorFunctions
             , null);
     }
 
-    public static async Task<string> GetUserAvatarBase64Async(long userId, int spec = 100)
+    public static async Task<string> GetUserAvatarBase64Async(string userId, int spec = 100)
     {
-        var url = $"http://q.qlogo.cn/headimg_dl?dst_uin={userId}&spec={spec}&img_type=jpg";
-
-        using var resp = await Program.HttpClient.GetAsync(url);
-        await using var stream = await resp.Content.ReadAsStreamAsync();
-
-        using var memoryStream = new MemoryStream();
-        await stream.CopyToAsync(memoryStream);
-
-        return Convert.ToBase64String(memoryStream.ToArray());
+        using var avatarImage = await GetUserAvatarAsync(userId, spec);
+        return await ToBase64Async(avatarImage);
     }
 
-    public static async Task<Image> GetUserAvatarAsync(long userId, int spec = 100)
+    public static async Task<Image> GetUserAvatarAsync(string userId, int spec = 100)
     {
-        var url = $"http://q.qlogo.cn/headimg_dl?dst_uin={userId}&spec={spec}&img_type=jpg";
+        var size = spec > 0 ? spec : 100;
+        if (string.IsNullOrWhiteSpace(userId))
+            return CreateFallbackAvatar(size);
 
-        using var resp = await Program.HttpClient.GetAsync(url);
-        await using var stream = await resp.Content.ReadAsStreamAsync();
+        var url = GroupMemberDataManager.Instance != null
+            ? await GroupMemberDataManager.Instance.GetOrCacheUserAvatarUrlAsync(userId)
+            : GroupMemberDataManager.BuildDefaultAvatarUrl(userId, size);
 
-        return await Image.LoadAsync(stream);
+        if (string.IsNullOrWhiteSpace(url))
+            return CreateFallbackAvatar(size);
+
+        try
+        {
+            using var resp = await Program.HttpClient.GetAsync(url);
+            if (!resp.IsSuccessStatusCode)
+                return CreateFallbackAvatar(size);
+
+            await using var stream = await resp.Content.ReadAsStreamAsync();
+            return await Image.LoadAsync(stream);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to download avatar for {UserId}", userId);
+            return CreateFallbackAvatar(size);
+        }
     }
 
-    public static Image GetUserAvatar(long userId, int spec = 100)
+    public static Image GetUserAvatar(string userId, int spec = 100)
     {
-        var url = $"http://q.qlogo.cn/headimg_dl?dst_uin={userId}&spec={spec}&img_type=jpg";
+        return GetUserAvatarAsync(userId, spec).GetAwaiter().GetResult();
+    }
 
-        using var resp = Program.HttpClient.GetAsync(url).Result;
-        using var stream = resp.Content.ReadAsStream();
-
-        return Image.Load(stream);
+    private static Image CreateFallbackAvatar(int size)
+    {
+        return new Image<Rgba32>(size, size, Color.Gray.ToPixel<Rgba32>());
     }
 }

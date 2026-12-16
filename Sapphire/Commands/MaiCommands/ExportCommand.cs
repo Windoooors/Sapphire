@@ -1,4 +1,4 @@
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Data.DivingFishMai.Dtos;
 using Sapphire.Data.Mai;
 using Sapphire.Data.Mai.Dtos;
@@ -26,7 +26,7 @@ public class ExportCommand : MaiCommandBase
         ActivationSettingsIdentifier = "mai_export.enabled";
     }
 
-    private async Task ExportDf(CqMessagePostContext context)
+    private async Task ExportDf(MessageEventBase context)
     {
         if (MaiDataManager.Instance == null || DivingFishMaiDataManager == null)
         {
@@ -34,17 +34,21 @@ public class ExportCommand : MaiCommandBase
             return;
         }
 
-        var userRecordBytes =
-            await MaiDataManager.Instance.GetUserPlayRecordsInBytesAsync(context.UserId);
+        var userId = GetUserId(context);
+        if (userId == null)
+        {
+            await SendUserIdNullError(context);
+            return;
+        }
 
+        var userRecordBytes = await MaiDataManager.Instance.GetUserPlayRecordsInBytesAsync(userId);
         if (userRecordBytes == null)
         {
-            await SendMessage(context, ["无游玩记录"]);
+            await SendMessage(context, "无游玩记录");
             return;
         }
 
         var userRecords = MaiDataManager.Instance.DecodeUserPlayRecords(userRecordBytes);
-
         var uploadContents = new List<DfUserRecordUploadDto>();
 
         for (var i = 0; i < userRecords.Length; i++)
@@ -71,29 +75,27 @@ public class ExportCommand : MaiCommandBase
         var uploadContentsArray = uploadContents.ToArray();
         if (uploadContentsArray.Length == 0)
         {
-            await SendMessage(context, ["无游玩记录"]);
+            await SendMessage(context, "无游玩记录");
             return;
         }
 
-        var uploadResult = await DivingFishMaiDataManager.UploadUserRecordsAsync(uploadContentsArray, context.UserId);
-
+        var uploadResult = await DivingFishMaiDataManager.UploadUserRecordsAsync(uploadContentsArray, userId);
         if (!uploadResult)
         {
-            await SendMessage(context,
-                [$"{SpEnvironmentHandler.Environment.Sapphire.BotName} 无权更新您的成绩，请发送 \"bind -df\" 指令重新绑定授权后再试"]);
+            await SendMessage(
+                context,
+                $"{SpEnvironmentHandler.Environment.Sapphire.BotName} 无权更新您的成绩，请发送 \"bind -df\" 指令重新绑定授权后再试");
             return;
         }
 
-        await SendMessage(context,
-            [$"上传了 {uploadContentsArray.Length} 项游玩记录（包括已删除曲目）"]);
+        await SendMessage(context, $"上传了 {uploadContentsArray.Length} 项游玩记录（包括已删除曲目）");
     }
 
-    protected override async Task ProcessWithArguments(CommandContext commandContext, CqMessagePostContext context)
+    protected override async Task ProcessWithArguments(CommandContext commandContext, MessageEventBase context)
     {
         if (commandContext.HasFlag("--diving-fish"))
         {
             await ExportDf(context);
-
             return;
         }
 

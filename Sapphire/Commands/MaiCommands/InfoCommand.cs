@@ -1,5 +1,4 @@
-using EleCho.GoCqHttpSdk.Message;
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Data.Mai;
 using Sapphire.Data.Mai.Dtos;
 using Sapphire.Environments;
@@ -40,7 +39,7 @@ public class InfoCommand : MaiCommandBase
         ];
     }
 
-    protected override async Task ProcessWithArguments(CommandContext commandContext, CqMessagePostContext context)
+    protected override async Task ProcessWithArguments(CommandContext commandContext, MessageEventBase context)
     {
         var startTime = DateTime.UtcNow;
 
@@ -71,15 +70,11 @@ public class InfoCommand : MaiCommandBase
         if (songs.Length > 1)
         {
             await SendMessage(context,
-            [
                 BuildSongListString(songs,
                     $"{SpEnvironmentHandler.Environment.Sapphire.CommandPrefixes[0]} mai info SID{songs[0].SapphireId}",
-                    "查询列表中第一首乐曲的信息")
-            ]);
+                    "查询列表中第一首乐曲的信息"));
             return;
         }
-
-        string? imageString;
 
         var song = songs[0];
 
@@ -88,33 +83,39 @@ public class InfoCommand : MaiCommandBase
             var useAssignedUserId = commandContext.HasFlag("--user");
             var userIdString = commandContext.GetFlag("--user");
 
-            var userId = context.UserId;
+            var userId = GetUserId(context);
             if (useAssignedUserId)
             {
                 if (userIdString == null ||
-                    !GroupMemberCommandBase.TryGetUsers(context, userIdString, out var userIds) || userIds == null ||
-                    userIds.Length > 1)
+                    !GroupMemberCommandBase.TryGetUsers(context, userIdString, out var userIds) ||
+                    userIds == null ||
+                    userIds.Length != 1)
                 {
-                    await SendMessage(context, ["无效的用户码"]);
+                    await SendMessage(context, "无效的用户码");
                     return;
                 }
 
                 userId = userIds[0];
             }
 
-            var userRecordBytes =
-                await MaiDataManager.Instance.GetUserPlayRecordsInBytesAsync(
-                    useAssignedUserId ? userId : context.UserId);
+            if (userId == null)
+            {
+                await SendUserIdNullError(context);
+                return;
+            }
+
+            var userRecordBytes = await MaiDataManager.Instance.GetUserPlayRecordsInBytesAsync(userId);
 
             var queryTime = DateTime.UtcNow - startTime;
             var generationStartTime = DateTime.UtcNow;
 
-            var userName = await GroupMemberCommandBase.GetNickname(userId) ?? "未知";
+            var userName = (IsGroupMessage(context) && GetChatId(context) is { } groupId
+                ? await GroupMemberCommandBase.GetNickname(userId, groupId)
+                : await GroupMemberCommandBase.GetNickname(userId)) ?? "未知";
 
             if (userRecordBytes != null)
             {
                 var userRecords = MaiDataManager.Instance.DecodeUserPlayRecords(userRecordBytes);
-
                 var songRecords = new List<MaiPlayRecord>();
 
                 for (var i = 0; i < song.Charts.Count; i++)
@@ -133,33 +134,35 @@ public class InfoCommand : MaiCommandBase
                     songRecords.Add(userRecords[index]);
                 }
 
-                imageString = await ImageGenerationHandler.Instance.AddTask(InfoImageGenerator.Generate(song,
-                    [.. songRecords],
-                    useAssignedUserId ? userId : context.UserId, userName, commandContext.HasFlag("--japan")));
+                var imageString = await ImageGenerationHandler.Instance.AddTask(
+                    InfoImageGenerator.Generate(
+                        song,
+                        [.. songRecords],
+                        userId,
+                        userName,
+                        commandContext.HasFlag("--japan")));
 
-                await SendMessage(context,
-                [
-                    new CqImageMsg("base64://" + imageString),
-                    $"查询用时 {queryTime.TotalMilliseconds}ms，图片生成用时 {(DateTime.UtcNow - generationStartTime).TotalMilliseconds}ms"
-                ]);
+                await SendMessage(
+                    context,
+                    $"查询用时 {queryTime.TotalMilliseconds}ms，图片生成用时 {(DateTime.UtcNow - generationStartTime).TotalMilliseconds}ms",
+                    imageString);
                 return;
             }
 
-            await SendMessage(context, ["无游玩记录"]);
+            await SendMessage(context, "无游玩记录");
         }
         else
         {
             var queryTime = DateTime.UtcNow - startTime;
             var generationStartTime = DateTime.UtcNow;
 
-            imageString = await ImageGenerationHandler.Instance.AddTask(InfoImageGenerator.Generate(song, null,
-                null, null, null));
+            var imageString = await ImageGenerationHandler.Instance.AddTask(
+                InfoImageGenerator.Generate(song, null, null, null, null));
 
-            await SendMessage(context,
-            [
-                new CqImageMsg("base64://" + imageString),
-                $"查询用时 {queryTime.TotalMilliseconds}ms，图片生成用时 {(DateTime.UtcNow - generationStartTime).TotalMilliseconds}ms"
-            ]);
+            await SendMessage(
+                context,
+                $"查询用时 {queryTime.TotalMilliseconds}ms，图片生成用时 {(DateTime.UtcNow - generationStartTime).TotalMilliseconds}ms",
+                imageString);
         }
     }
 }

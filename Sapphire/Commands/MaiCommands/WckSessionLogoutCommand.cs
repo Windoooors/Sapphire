@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using EleCho.GoCqHttpSdk.Message;
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Data.Wck;
 using Sapphire.Data.Wck.Dtos;
 using Sapphire.Environments;
@@ -18,17 +17,19 @@ public class WckSessionLogoutCommand : MaiCommandBase
         ActivationSettingsIdentifier = "mai_wck_logout.enabled";
     }
 
-    protected override async Task Process(CqMessagePostContext context)
+    protected override async Task Process(MessageEventBase context)
     {
         try
         {
             var sessionId = await WckDataManager.GetSessionId(context);
-            if (sessionId == null) return;
+            if (sessionId == null)
+                return;
 
             var env = SpEnvironmentHandler.Environment.WahlapConnectiveKits;
 
-
-            var request = new HttpRequestMessage(HttpMethod.Delete, $"{env.WckUrl}/v1/sessions?session_id={sessionId}");
+            using var request = new HttpRequestMessage(
+                HttpMethod.Delete,
+                $"{env.WckUrl}/v1/sessions?session_id={Uri.EscapeDataString(sessionId)}");
 
             using var resp = await Program.HttpClient.SendAsync(request);
             var respBody = await resp.Content.ReadAsStringAsync();
@@ -43,23 +44,17 @@ public class WckSessionLogoutCommand : MaiCommandBase
 
             if (responseObject.Code != 200)
             {
-                await SendMessage(context, [
-                    new CqTextMsg("登出失败！")
-                ]);
+                await SendMessage(context, "登出失败！");
                 return;
             }
 
-            await SendMessage(context, [
-                new CqTextMsg("登出成功！")
-            ]);
+            await SendMessage(context, "登出成功！");
         }
         catch (Exception ex)
         {
             if (ex is HttpRequestException { StatusCode: HttpStatusCode.BadRequest })
             {
-                await SendMessage(context, [
-                    new CqTextMsg("登出失败！")
-                ]);
+                await SendMessage(context, "登出失败！");
                 return;
             }
 

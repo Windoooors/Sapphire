@@ -1,4 +1,4 @@
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Utils;
 
 namespace Sapphire.Commands;
@@ -65,7 +65,7 @@ public class IcsAssistantCommand : CommandBase
 
     protected override async Task ProcessWithArguments(
         CommandContext commandContext,
-        CqMessagePostContext context)
+        MessageEventBase context)
     {
         var numberString = commandContext.Argument;
         var target = commandContext.GetFlag("--target") ?? "hex";
@@ -89,7 +89,7 @@ public class IcsAssistantCommand : CommandBase
 
         if (!converters.TryGetValue(lengthString, out var converter))
         {
-            await SendMessage(context, ["不支持的长度"]);
+            await SendMessage(context, "不支持的长度");
             return;
         }
 
@@ -118,11 +118,11 @@ public class IcsAssistantCommand : CommandBase
                         _ => FloatConverter.ToDecimal((double)value)
                     };
 
-                await SendMessage(context, [result]);
+                await SendMessage(context, result);
             }
             else
             {
-                await SendMessage(context, [
+                await SendMessage(context,
                     target switch
                     {
                         "hex" => "0x",
@@ -135,16 +135,16 @@ public class IcsAssistantCommand : CommandBase
                         "bin" => "B",
                         _ => "D"
                     }, null)
-                ]);
+                );
             }
         }
         catch (FormatException)
         {
-            await SendMessage(context, ["输入格式有误"]);
+            await SendMessage(context, "输入格式有误");
         }
         catch (OverflowException)
         {
-            await SendMessage(context, ["溢出"]);
+            await SendMessage(context, "溢出");
         }
     }
 }

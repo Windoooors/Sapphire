@@ -1,8 +1,14 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Design;
 using Sapphire.Data.Mai.Dtos;
 using Sapphire.Environments;
 
 namespace Sapphire.Data.Mai.Database;
+
+public class MaiUserDataContextFactory : IDesignTimeDbContextFactory<MaiUserDataContext>
+{
+    public MaiUserDataContext CreateDbContext(string[] args) => new();
+}
 
 public class MaiUserDataContext : DbContext
 {

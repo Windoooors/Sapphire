@@ -4,14 +4,14 @@
 
 ## 项目概览
 
-Sapphire 是一个 QQ 机器人（群聊 + 私聊），通过 NapCat 的 WebSocket 接入 QQ（OneBot / go-cqhttp 协议，SDK 为 `EleCho.GoCqHttpSdk`）。主要功能：
+Sapphire 是一个 QQ 机器人（群聊 + 私聊），通过 `Luolan.QQBot` 接入 QQ 官方开放平台机器人 API（WebSocket 长连接）。主要功能：
 
 - 舞萌 DX（maimai）：歌曲/别名检索、歌曲信息图、B50 图、成绩查询与更新、DivingFish 绑定与导出、华立 WCK 登录与成绩拉取、谱面容错查询。
 - 中二节奏（Chunithm）：曲目数据（功能仍在搭建）。
-- 群友：别名、搜索、娶群友、透群友、婚姻状态。
+- 群友：别名、搜索（娶群友、透群友待基于官方 API 重新实现）。
 - 娱乐/工具：Ping、Gay 指数、计基助手（IEEE 754 浮点与整数进制转换）、按群/按人设置开关。
 
-技术栈：.NET 10（`net10.0`）、C#（file-scoped namespace、nullable、collection expressions）、EF Core 10 + PostgreSQL（Npgsql）、Tomlyn（TOML 配置）、Serilog（控制台 + 按天滚动文件）、SixLabors.ImageSharp 4（绘图）。
+技术栈：.NET 11（`net11.0`）、C#（file-scoped namespace、nullable、collection expressions）、`Luolan.QQBot` 1.6.0、EF Core 11 + PostgreSQL（Npgsql）、Tomlyn（TOML 配置）、Serilog（控制台 + 按天滚动文件）、SixLabors.ImageSharp 4（绘图）。
 
 仓库目前**没有测试项目**，正确性主要靠编译和手工联调保证。
 
@@ -26,17 +26,17 @@ Sapphire 是一个 QQ 机器人（群聊 + 私聊），通过 NapCat 的 WebSock
 | Docker 构建 | `docker build -f Sapphire/Dockerfile -t sapphire .` |
 | 新增 EF 迁移 | 见[数据库与迁移](#数据库与迁移) |
 
-- 需要 .NET SDK 10（当前开发机为 10.0.403）；仓库没有 `global.json`。
-- 编译产物在 `Sapphire/bin/<Configuration>/net10.0/`；`AppContext.BaseDirectory` 指向该目录，`config.toml` 与 `Resources/` 都相对于它。`dotnet run` 不会切换当前工作目录，Serilog 的 `logs/` 相对当前 shell 目录生成。
+- 需要 .NET SDK 11（仓库根目录含 `global.json`）。
+- 编译产物在 `Sapphire/bin/<Configuration>/net11.0/`；`AppContext.BaseDirectory` 指向该目录，`config.toml` 与 `Resources/` 都相对于它。`dotnet run` 不会切换当前工作目录，Serilog 的 `logs/` 相对当前 shell 目录生成。
 - 当前基线：`dotnet build Sapphire.sln` 为 0 warning / 0 error。提交前至少保证编译通过，不要新增警告。
-- `dotnet run` 是常驻服务：会连接 PostgreSQL、加载曲目、反复重连 NapCat，不会自行退出。验证时请用后台任务或超时，不要在前台无限等待。
+- `dotnet run` 是常驻服务：会连接 PostgreSQL、加载曲目、建立 QQ 官方网关长连接，不会自行退出。验证时请用后台任务或超时，不要在前台无限等待。
 
 ## 代码地图
 
 ```
 Sapphire/
 ├── Program.cs                  # 入口：根指令注册、启动顺序、全局 HttpClient/Session/Timer
-├── Sapphire.csproj             # net10.0，PackageReference 清单
+├── Sapphire.csproj             # net11.0，PackageReference 清单
 ├── Dockerfile
 ├── Commands/                   # 指令层
 │   ├── CommandBase.cs          # 指令基类、CommandContext、FlagSpec、发消息/权限辅助
@@ -51,7 +51,7 @@ Sapphire/
 │   ├── Mai/{Database,Dtos}     # 曲目元数据 + 用户成绩（bytea）
 │   ├── DivingFishMai/          # DivingFish OAuth / 上传 / 拉取
 │   ├── Wck/                    # 华立 WCK（成绩同步）
-│   ├── GroupMember/            # 群友别名、婚姻
+│   ├── GroupMember/            # 用户昵称/头像 URL 缓存、群成员、群友别名、婚姻
 │   ├── Settings/               # 群/私聊设置
 │   └── Chuni/
 ├── Environments/               # config.toml 模型与单例读取
@@ -67,20 +67,19 @@ Sapphire/
 
 节与关键字段：
 
-- `[NapCat]`：`Ip`、`Port`、`Token`、`HeartBeatInterval`
+- `[QqConnection]`：`AppId`、`ClientSecret`
 - `[Database]`：`SqlConnectionString`（PostgreSQL）
 - `[DivingFish]`：`ClientId`、`ClientSecret`、`DivingFishAuthUrl`、`DivingFishUrl`
 - `[Mai]`：`CnLastestVersionIndexes`、`JpLastestVersionIndexes`
 - `[WahlapConnectiveKits]`：`WckUrl`
 - `[ImageGeneration]`：配色、`PreloadCoverImages`、`MaxParallelGenerationTaskCount`
-- `[Sapphire]`：`BotName`、`AdministratorQqId`、`BotQqId`、`CommandPrefixes`、`UtcDayTickTime`
+- `[Sapphire]`：`BotName`、`AdministratorOpenIds`、`CommandPrefixes`、`UtcDayTickTime`
 
 注意：
 
-- `config.toml` 含 NapCat Token、数据库口令、DivingFish ClientSecret，**不要提交**，也不要在日志或回复中打印。`Sapphire/bin/.../config.toml` 只是本地产物（`bin/` 已被忽略）。
+- `config.toml` 含 QQ 机器人 `ClientSecret`、数据库口令、DivingFish `ClientSecret`，**不要提交**，也不要在日志或回复中打印。`Sapphire/bin/.../config.toml` 只是本地产物（`bin/` 已被忽略）。
 - 修改配置模型时同步修改 `Environments/SubEnvironments/*.cs`；字段名即 TOML 键名（Tomlyn 默认 PascalCase）。
-- 启动顺序：初始化 Serilog → `new SettingsDataManager()`（迁移设置库）→ 各根指令 `StartInitialize()`（建库/迁移、加载曲目索引、预载封面）→ `BotSessionHandler.RunSession` 断线重连循环 → 主线程 `keepAlive.WaitOne()`。
-- 缺少 PostgreSQL 或 NapCat 时：Debug 下初始化异常会直接抛出；Release 下记录错误后继续运行，但设置/指令不可用或反复重连。排查「指令没反应」先检查这两项。
+- 启动顺序：初始化 Serilog → `new SettingsDataManager()` → 各根指令 `StartInitialize()` → `BotSessionHandler.RunSession` 建立 QQ 官方网关连接并挂载群聊/单聊事件监听 → 主线程 `keepAlive.WaitOne()`。
 
 ## 指令系统
 
@@ -90,7 +89,7 @@ Sapphire/
 
 - 前缀形式：`<prefix> <head> [subhead...] [args]`。`prefix` 必须精确等于 `Sapphire.CommandPrefixes` 中的一项（**区分大小写**），默认 `s` / `sapphire` / `saf`；例如 `s mai search 恋`。
 - 逐 token 沿 `SubCommands` 下钻，命中即停，剩余 token 作为参数。
-- 简短形式（lite）：`lite_commands.enabled` 为 true 时，第一个 token 与任一 `DirectCommandHeads` 忽略大小写匹配，例如 `搜歌 恋`、`b50`、`娶群友`。
+- 简短形式（lite）：第一个 token 与任一 `DirectCommandHeads` 忽略大小写匹配，例如 `搜歌 恋`、`b50`。
 - 前缀形式优先于 lite 形式；两者都没命中则静默忽略。
 - 快捷别名（`CommandParser.Shortcuts`）：`score` → `info -s`、`ap50` → `b50 -ap`，以及 `app50` / `fc50` / `fcp50` / `pc50` / `f50`，消息以该词开头即替换（不检查词边界）。
 - 解析前会先让所有根指令执行 `ReceiveDirectly`；`ConfirmationCommand` 依赖它处理回复「确定/取消」，不要把它从 `GroupCommands` 中移除。
@@ -98,11 +97,15 @@ Sapphire/
 
 ### 参数与 Flag
 
+- 事件对象统一为 `Luolan.QQBot.Events.MessageEventBase`：
+  - 群聊事件：`GroupAtMessageCreateEvent`（群聊 @ 机器人）与 `GroupMessageCreateEvent`（全量群消息），可用 `context is GroupAtMessageCreateEvent or GroupMessageCreateEvent` 或 `IsGroupMessage(context)` 判断。
+  - 单聊事件：`C2CMessageCreateEvent`，可用 `context is C2CMessageCreateEvent` 或 `IsPrivateMessage(context)` 判断。
+  - `Program.StartParsing` 同时监听 `OnGroupAtMessageCreate`、`OnGroupMessageCreate` 与 `OnC2CMessageCreate`，并由 `CommandParser` 按 `Message.Id` 去重、剥离前导 `<@...>` 提及标签。
 - `SupportedFlags` 中每个 `FlagSpec` 声明短名/长名、是否带值。`TakesValue = true` 时，值会一直收集到下一个 flag 为止。
 - 处理器里用**长名**查询：`commandContext.GetFlag("--bpm")`、`commandContext.HasFlag("--divingfish")`。`FlagSpec.Name` 就是 `LongName`，所以**一定要设置 `LongName`**，否则会存成空键。
 - 没有 flag 且没有位置参数时走 `Process`，否则走 `ProcessWithArguments`。`Argument` 是剩余 token 用空格拼接的字符串，可能为 `null`。
-- 输出统一用 `SendMessage(context, [ ... ])`（默认引用回复）；`CommandBase` 提供 `SendArgumentError` / `SendUnknownError` / `SendUnpermittedError`，mai 域另有 `SendUnauthorizedError` / `SendNotLoggedInError`。
-- 权限：`IsBotAdministrator` 比对 `Sapphire.AdministratorQqId`；`IsGroupAdministrator` 通过 NapCat API 查询群成员角色。
+- 输出统一用 `SendMessage(context, ...)`（默认带引用回复并自动递增被动回复 `MsgSeq`），提供纯文本 `string`、带图 `(content, imageBase64OrUrl)`（Base64 自动走分片预上传接口）以及原生 `SendGroupMessageRequest` 重载；`CommandBase` 提供 `SendArgumentError` / `SendUnknownError` / `SendUnpermittedError`。
+- 权限：`IsBotAdministrator` 比对 `Sapphire.AdministratorOpenIds`；`IsGroupAdministrator` 优先读取消息发送者 `MemberRole`，缺失时调用官方群成员接口查询 `owner` / `admin`。
 
 ### 新增一个指令
 
@@ -110,13 +113,12 @@ Sapphire/
 2. 构造函数里设置 `CommandHeads`、`DirectCommandHeads`、`SupportedFlags`、`ActivationSettingsIdentifier`。
 3. 按需重写 `Process` / `ProcessWithArguments` / `ProcessDirectly` / `Initialize` / `OnExit`。
 4. 注册：根指令加到 `Program.GroupCommands`，或在父指令的 `SubCommands` 数组里追加。
-5. 若需要开关：在 `UserSettings/SettingsItem.cs` 的 `SettingsItems.Categories` 加显示项，并在 `DefaultValues` 加默认值。漏加 `DefaultValues` 时不会出现在 `settings` 列表，且默认按启用处理。
-6. 运行 `dotnet build`，再按[验证与提交](#验证与提交)手工联调。
+5. 若需要开关：在 `UserSettings/SettingsItem.cs` 的 `SettingsItems.Categories` 加显示项，并在 `DefaultValues` 加默认值；`CommandParser` 构造函数的 `isSettingEnabled` 委托可接入 `SettingsDataManager`。
 
 示例：
 
 ```csharp
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 
 namespace Sapphire.Commands;
 
@@ -139,12 +141,12 @@ public class ExampleCommand : CommandBase
         ];
     }
 
-    protected override async Task Process(CqMessagePostContext context)
+    protected override async Task Process(MessageEventBase context)
     {
-        await SendMessage(context, ["用法：example <文本>"]);
+        await SendMessage(context, "用法：example <文本>");
     }
 
-    protected override async Task ProcessWithArguments(CommandContext commandContext, CqMessagePostContext context)
+    protected override async Task ProcessWithArguments(CommandContext commandContext, MessageEventBase context)
     {
         if (commandContext.Argument is null)
         {
@@ -152,7 +154,8 @@ public class ExampleCommand : CommandBase
             return;
         }
 
-        await SendMessage(context, [$"收到：{commandContext.Argument}"]);
+        var scene = context is C2CMessageCreateEvent ? "单聊" : "群聊";
+        await SendMessage(context, $"[{scene}] 收到：{commandContext.Argument}");
     }
 }
 ```
@@ -175,13 +178,13 @@ private static readonly CommandBase[] GroupCommands =
 | DbContext | 位置 | 迁移目录 | 说明 |
 | --- | --- | --- | --- |
 | `SettingsMetadataContext` | `Data/Settings/Database` | `Migrations/` | 群/私聊设置项 |
-| `GroupMemberDataContext` | `Data/GroupMember/Database` | `Migrations/GroupMemberData/` | 群友、别名、婚姻 |
+| `GroupMemberDataContext` | `Data/GroupMember/Database` | `Migrations/GroupMemberData/` | 用户（昵称/头像 URL）、群成员、别名、婚姻 |
 | `MaiMetadataContext` | `Data/Mai/Database` | 无 | 曲目/谱面/别名元数据，仓库外维护 |
 | `MaiUserDataContext` | `Data/Mai/Database` | `Migrations/MaiUserData/` | 用户成绩 blob |
 | `ChuniMetadataContext` | `Data/Chuni/Database` | 无 | 中二曲目元数据，仓库外维护 |
 
-- 启动时各 Manager 构造函数调用 `Database.Migrate()`，正常部署不需要手工建表。
-- `MaiMetadataContext` 与 `ChuniMetadataContext` 在仓库内**没有迁移**：曲目元数据由外部导入，`Migrate()` 不会创建 `MaiSongs` 等业务表。改这两个上下文前先确认真实库结构由谁维护，不要用迁移去「补建表」。
+- 启动时 `SettingsDataManager`、`GroupMemberDataManager`、`MaiDataManager`（仅 `MaiUserDataContext`）调用 `Database.Migrate()`，正常部署不需要手工建表。
+- `MaiMetadataContext` 与 `ChuniMetadataContext` 在仓库内**没有迁移**（且 EF Core 11 对无迁移上下文调用 `Migrate()` 会抛 `MigrationsNotFound`，因此不要对它们调用 `Migrate()`）：曲目元数据由外部导入。改这两个上下文前先确认真实库结构由谁维护，不要用迁移去「补建表」。
 - 新增迁移（在仓库根执行；本机已全局安装 `dotnet-ef` 10.0.12，缺失时先 `dotnet tool install --global dotnet-ef`）：
 
   ```bash
@@ -220,7 +223,7 @@ private static readonly CommandBase[] GroupCommands =
 ## 验证与提交
 
 - 当前没有自动化测试。改动后至少执行 `dotnet build Sapphire.sln`，保持 0 warning / 0 error。
-- 涉及指令、数据库、图片的改动需要 NapCat + PostgreSQL + 本地 `Resources/` 才能端到端验证。无法联调时在回复中说明未验证项，不要声称「已测试」。
+- 涉及指令、数据库、图片的改动需要 QQ 官方机器人网关 + PostgreSQL + 本地 `Resources/` 才能端到端验证。无法联调时在回复中说明未验证项，不要声称「已测试」。
 - 不要提交：`bin/`、`obj/`、`config.toml`、`logs/`、`.idea/`、`*.DotSettings.user`、本地生成的 `Resources/`（如需入库先与维护者确认）。
 - 提交信息沿用历史风格：`feat:` / `fix:` + 英文简述（冒号后空一格，句首大写），尽量一次提交聚焦一件事；可参考 `git log --oneline`。
 - 改动跨指令/数据层时，确认没有破坏 `Program.GroupCommands` 的注册和设置项默认值。
@@ -234,8 +237,8 @@ private static readonly CommandBase[] GroupCommands =
 - 设置项按「群」或「私聊用户」存储；私聊里改的设置不影响群。
 - `SettingsDataManager` 构造时把整张设置表读进内存，`SetValue` 会同时更新内存和数据库；绕过它直接改库不会即时生效。
 - 主循环之外不要 `Thread.Sleep` 阻塞指令处理；耗时操作走异步或 `ImageGenerationHandler` 队列。
-- `MaiDataManager` 的索引是常驻内存的；曲目或别名变化后需要重新烘焙（`BakeIndexingData`）或重启进程。
-- `GroupMemberDataManager.GetMarriages()` 会先删除当天之前的记录，依赖 `UtcDayTickTime`；改动婚姻逻辑时注意这个副作用。
+- `MaiDataManager` 的索引是常驻内存的；曲目或别名变化后需要重新烘焙（`BakeIndexingData`），且所有别名的 `Song` 引用必须指向 `SapphireIdToSong` 中包含完整 `Charts` 的唯一规范 `MaiSongDto` 实例。
+- `GroupMemberDataManager` 将用户（`Users`：昵称与头像 URL）与群成员（`GroupMembers`：群内昵称与 `GroupMemberOpenId`）同时缓存在内存并持久化入库，变更时需先更新内存再写库。
 
 ## 参考
 

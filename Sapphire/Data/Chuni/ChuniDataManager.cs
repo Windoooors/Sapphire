@@ -10,9 +10,14 @@ public class ChuniDataManager
     {
         using var context = new ChuniMetadataContext();
 
-        context.Database.Migrate();
+        Songs = context.ChuniSongs
+            .AsNoTrackingWithIdentityResolution()
+            .Include(x => x.Charts.OrderBy(y => y.LevelIndex))
+            .OrderBy(x => x.SapphireId)
+            .ToArray();
 
-        Songs = context.ChuniSongs.ToArray();
+        foreach (var song in Songs)
+            song.Charts.Sort((a, b) => a.LevelIndex.CompareTo(b.LevelIndex));
 
         Instance = this;
     }

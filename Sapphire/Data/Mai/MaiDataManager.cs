@@ -9,11 +9,11 @@ namespace Sapphire.Data.Mai;
 
 public class MaiDataManager
 {
+    private readonly Lock _indexLock = new();
+
     public MaiDataManager()
     {
         using var context = new MaiMetadataContext();
-
-        context.Database.Migrate();
 
         Songs = [];
         AliasList = [];
@@ -47,7 +47,7 @@ public class MaiDataManager
     public Dictionary<int, MaiAliasDto> AliasIdToAlias { get; } = [];
     public Dictionary<char, MaiSongDto[]> UtageKanjiToSongs { get; } = [];
 
-    public async Task<bool> InsertUserPlayRecords(MaiPlayRecord[] records, long userId)
+    public async Task<bool> InsertUserPlayRecords(MaiPlayRecord[] records, string userId)
     {
         await using var context = new MaiUserDataContext();
         var findResult = await context.MaiUserPlayRecords.FirstOrDefaultAsync(x => x.UserId == userId);
@@ -67,7 +67,7 @@ public class MaiDataManager
         return true;
     }
 
-    public async Task<byte[]?> GetUserPlayRecordsInBytesAsync(long userId)
+    public async Task<byte[]?> GetUserPlayRecordsInBytesAsync(string userId)
     {
         await using var context = new MaiUserDataContext();
         var findResult = await context.MaiUserPlayRecords.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId);
@@ -82,100 +82,130 @@ public class MaiDataManager
 
     private void BakeIndexingData()
     {
-        Instance = null;
-
-        SongNameSearchKeys.Clear();
-        ArtistSearchKeys.Clear();
-        AliasSearchKeys.Clear();
-        SongNameToSongs.Clear();
-        SapphireIdToSong.Clear();
-        IdToSong.Clear();
-        AliasToSongs.Clear();
-        SongToAliases.Clear();
-        AliasIdToAlias.Clear();
-        UtageKanjiToSongs.Clear();
-
-        UtageKanjiToSongs.TryAdd('宴', [.. Songs.Where(x => x.SongType == MaiSongType.Utage)]);
-
-        foreach (var maiSongDto in Songs)
+        lock (_indexLock)
         {
-            if (maiSongDto.SongName == null)
-                continue;
+            Instance = null;
 
-            var songName = maiSongDto.SongName.ToLower();
+            SongNameSearchKeys.Clear();
+            ArtistSearchKeys.Clear();
+            AliasSearchKeys.Clear();
+            SongNameToSongs.Clear();
+            SapphireIdToSong.Clear();
+            IdToSong.Clear();
+            AliasToSongs.Clear();
+            SongToAliases.Clear();
+            AliasIdToAlias.Clear();
+            UtageKanjiToSongs.Clear();
 
-            if (maiSongDto.SongType == MaiSongType.Utage && songName.Length >= 3)
+            foreach (var maiSongDto in Songs)
             {
-                var utageKanji = SearchHelper.NormalizeCjkString(songName)[0];
+                SapphireIdToSong.TryAdd(maiSongDto.SapphireId, maiSongDto);
 
-                UtageKanjiToSongs.TryAdd(utageKanji,
-                [
-                    .. Songs.Where(x =>
-                        x.SongType == MaiSongType.Utage &&
-                        SearchHelper.NormalizeCjkString(x.SongName ?? "-")[0] == utageKanji)
-                ]);
-
-                songName = songName.Substring(3, songName.Length - 3);
+                if (maiSongDto.SongId != null)
+                    IdToSong.TryAdd(maiSongDto.SongId.Value, maiSongDto);
             }
 
-            SongNameToSongs.TryAdd(songName, [
-                .. Songs.Where(x =>
+            // Ensure every alias points to the unique canonical MaiSongDto instance (with Charts loaded).
+            for (var i = 0; i < AliasList.Count; i++)
+            {
+                var alias = AliasList[i];
+                if (SapphireIdToSong.TryGetValue(alias.Song.SapphireId, out var canonicalSong) &&
+                    !ReferenceEquals(alias.Song, canonicalSong))
+                    AliasList[i] = alias with { Song = canonicalSong };
+            }
+
+            var aliasesBySong = AliasList
+                .GroupBy(x => SapphireIdToSong.GetValueOrDefault(x.Song.SapphireId, x.Song))
+                .ToDictionary(g => g.Key, g => g.ToArray());
+
+            foreach (var aliasGroup in AliasList.GroupBy(x => x.Alias.ToLower()))
+            {
+                AliasToSongs.TryAdd(
+                    aliasGroup.Key,
+                    [
+                        .. aliasGroup
+                            .Select(y => SapphireIdToSong.GetValueOrDefault(y.Song.SapphireId, y.Song))
+                            .Distinct()
+                    ]);
+            }
+
+            foreach (var alias in AliasList)
+                AliasIdToAlias.TryAdd(alias.AliasId, alias);
+
+            UtageKanjiToSongs.TryAdd('宴', [.. Songs.Where(x => x.SongType == MaiSongType.Utage)]);
+
+            foreach (var maiSongDto in Songs)
+            {
+                var songAliases = aliasesBySong.GetValueOrDefault(maiSongDto, []);
+                SongToAliases.TryAdd(maiSongDto, songAliases);
+
+                if (maiSongDto.SongName != null)
                 {
-                    var xSongName = x.SongName?.ToLower();
+                    var songName = maiSongDto.SongName.ToLower();
 
-                    if (xSongName == null)
-                        return false;
+                    if (maiSongDto.SongType == MaiSongType.Utage && songName.Length >= 3)
+                    {
+                        var normalizedUtageName = SearchHelper.NormalizeCjkString(songName);
+                        if (normalizedUtageName.Length > 0)
+                        {
+                            var utageKanji = normalizedUtageName[0];
 
-                    if (x.SongType == MaiSongType.Utage && xSongName.Length >= 3)
-                        xSongName = xSongName.Substring(3, xSongName.Length - 3);
+                            UtageKanjiToSongs.TryAdd(utageKanji,
+                            [
+                                .. Songs.Where(x =>
+                                {
+                                    if (x.SongType != MaiSongType.Utage || x.SongName == null)
+                                        return false;
 
-                    return xSongName == songName;
-                })
-            ]);
+                                    var normalized = SearchHelper.NormalizeCjkString(x.SongName);
+                                    return normalized.Length > 0 && normalized[0] == utageKanji;
+                                })
+                            ]);
+                        }
 
-            SapphireIdToSong.TryAdd(maiSongDto.SapphireId, maiSongDto);
+                        songName = songName[3..];
+                    }
 
-            if (maiSongDto.SongId != null)
-                IdToSong.TryAdd(maiSongDto.SongId ?? 0, maiSongDto);
+                    SongNameToSongs.TryAdd(songName,
+                    [
+                        .. Songs.Where(x =>
+                        {
+                            var xSongName = x.SongName?.ToLower();
+                            if (xSongName == null)
+                                return false;
 
-            SongToAliases.TryAdd(maiSongDto, [.. AliasList.Where(x => x.Song.Equals(maiSongDto))]);
-        }
+                            if (x.SongType == MaiSongType.Utage && xSongName.Length >= 3)
+                                xSongName = xSongName[3..];
 
-        foreach (var alias in AliasList)
-        {
-            var aliasString = alias.Alias.ToLower();
+                            return xSongName == songName;
+                        })
+                    ]);
+                }
 
-            AliasToSongs.TryAdd(aliasString,
-                [.. AliasList.Where(x => x.Alias.ToLower() == aliasString).Select(y => y.Song)]);
+                var rawSongName = maiSongDto.SongName;
+                if (rawSongName != null)
+                {
+                    if (maiSongDto.SongType == MaiSongType.Utage && rawSongName.Length >= 3)
+                        rawSongName = rawSongName[3..];
 
-            AliasIdToAlias.TryAdd(alias.AliasId, alias);
-        }
+                    SongNameSearchKeys.TryAdd(maiSongDto, SearchHelper.NormalizeCjkString(rawSongName));
+                }
 
-        foreach (var maiSongDto in Songs)
-        {
-            var songName = maiSongDto.SongName;
-            if (songName != null)
-            {
-                if (maiSongDto.SongType == MaiSongType.Utage && songName.Length >= 3)
-                    songName = songName.Substring(3, songName.Length - 3);
+                var artistName = maiSongDto.ArtistName;
+                if (artistName != null)
+                    ArtistSearchKeys.TryAdd(maiSongDto, SearchHelper.NormalizeCjkString(artistName));
 
-                SongNameSearchKeys.TryAdd(maiSongDto, SearchHelper.NormalizeCjkString(songName));
+                AliasSearchKeys.TryAdd(maiSongDto,
+                [
+                    .. songAliases.Select(x => SearchHelper.NormalizeCjkString(x.Alias))
+                ]);
             }
 
-            var artistName = maiSongDto.ArtistName;
-            if (artistName != null)
-                ArtistSearchKeys.TryAdd(maiSongDto, SearchHelper.NormalizeCjkString(artistName));
-
-            AliasSearchKeys.TryAdd(maiSongDto, [
-                .. SongToAliases[maiSongDto].Select(x => SearchHelper.NormalizeCjkString(
-                    x.Alias))
-            ]);
+            Instance = this;
         }
-
-        Instance = this;
     }
 
-    public async Task<bool> TryRemoveAlias(int aliasId, long creatorUserId, bool forced = false)
+    public async Task<bool> TryRemoveAlias(int aliasId, string creatorUserId, bool forced = false)
     {
         await using var context = new MaiMetadataContext();
 
@@ -191,21 +221,33 @@ public class MaiDataManager
 
         await context.SaveChangesAsync();
 
-        AliasList.RemoveAll(x => x.AliasId == aliasId);
-
-        BakeIndexingData();
+        lock (_indexLock)
+        {
+            AliasList.RemoveAll(x => x.AliasId == aliasId);
+            BakeIndexingData();
+        }
 
         return true;
     }
 
-    public async Task<bool> TryAddAlias(MaiSongDto maiSongDto, string alias, long creatorUserId)
+    public async Task<bool> TryAddAlias(MaiSongDto maiSongDto, string alias, string? creatorUserId)
     {
-        if (AliasList.AsQueryable().Any(x => x.Alias.ToLower() == alias.ToLower() && x.Song.Equals(maiSongDto)))
+        if (string.IsNullOrWhiteSpace(creatorUserId))
             return false;
+
+        lock (_indexLock)
+        {
+            if (AliasList.Any(x =>
+                    string.Equals(x.Alias, alias, StringComparison.OrdinalIgnoreCase) &&
+                    x.Song.Equals(maiSongDto)))
+                return false;
+        }
 
         await using var context = new MaiMetadataContext();
 
-        var song = await context.MaiSongs.FirstOrDefaultAsync(x => x.SapphireId == maiSongDto.SapphireId);
+        var song = await context.MaiSongs
+            .Include(x => x.Charts.OrderBy(y => y.LevelIndex))
+            .FirstOrDefaultAsync(x => x.SapphireId == maiSongDto.SapphireId);
 
         if (song == null)
             return false;
@@ -221,9 +263,12 @@ public class MaiDataManager
 
         await context.SaveChangesAsync();
 
-        AliasList.Add(result);
-
-        BakeIndexingData();
+        lock (_indexLock)
+        {
+            var canonicalSong = SapphireIdToSong.GetValueOrDefault(song.SapphireId, song);
+            AliasList.Add(result with { Song = canonicalSong });
+            BakeIndexingData();
+        }
 
         return true;
     }
@@ -231,14 +276,29 @@ public class MaiDataManager
     private void UpdateSongsAndAliases(MaiMetadataContext context)
     {
         Songs = context.MaiSongs
+            .AsNoTrackingWithIdentityResolution()
             .Include(x => x.Charts.OrderBy(y => y.LevelIndex))
             .OrderBy(x => x.SapphireId)
             .ToArray();
 
+        foreach (var song in Songs)
+            song.Charts.Sort((a, b) => a.LevelIndex.CompareTo(b.LevelIndex));
+
+        var songsBySapphireId = Songs.ToDictionary(x => x.SapphireId);
+
         AliasList = context.MaiAliases
+            .AsNoTrackingWithIdentityResolution()
             .Include(x => x.Song)
             .OrderBy(x => x.AliasId)
             .ToList();
+
+        for (var i = 0; i < AliasList.Count; i++)
+        {
+            var alias = AliasList[i];
+            if (songsBySapphireId.TryGetValue(alias.Song.SapphireId, out var canonicalSong) &&
+                !ReferenceEquals(alias.Song, canonicalSong))
+                AliasList[i] = alias with { Song = canonicalSong };
+        }
     }
 
     public static int GetRating(int chartRating, uint achievement)

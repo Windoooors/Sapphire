@@ -1,4 +1,4 @@
-﻿using EleCho.GoCqHttpSdk;
+﻿using Luolan.QQBot;
 using Sapphire.Commands;
 using Sapphire.Data.Settings;
 using Sapphire.Environments;
@@ -12,20 +12,24 @@ public static class Program
 {
     public static BotSessionHandler BotSessionHandler = new();
     public static Timer Timer = new(SpEnvironmentHandler.Environment.Sapphire.UtcDayTickTime);
-    private static CancellationToken _sessionCancellationToken;
+    public static HttpClient HttpClient = new();
+
+    private static readonly CancellationTokenSource SessionCts = new();
 
     private static SettingsDataManager? _settingsDataManager;
 
     private static readonly CommandBase[] GroupCommands =
     [
-        new PingCommand(), new MaiCommand(), new SettingsCommand(), new ConfirmationCommand(),
+        new PingCommand(),
+        new MaiCommand(),
+        new SettingsCommand(),
+        new ConfirmationCommand(),
         new IcsAssistantCommand(),
-        new GayFactor(), new GroupMemberCommand()
+        new GayFactor(),
+        new GroupMemberCommand()
     ];
 
     private static CommandParser? _commandParser;
-
-    public static HttpClient HttpClient = new();
 
     public static async Task Main()
     {
@@ -33,8 +37,11 @@ public static class Program
 
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
+            SessionCts.Cancel();
+
             foreach (var groupCommand in GroupCommands) groupCommand.OnExitCall();
 
+            Timer.Dispose();
             keepAlive.Set();
         };
 
@@ -45,8 +52,6 @@ public static class Program
         try
         {
             _settingsDataManager = new SettingsDataManager();
-
-            _sessionCancellationToken = CancellationToken.None;
 
             foreach (var groupCommandBase in GroupCommands) groupCommandBase.StartInitialize();
         }
@@ -62,8 +67,7 @@ public static class Program
 
         try
         {
-            await BotSessionHandler.RunSession(_sessionCancellationToken,
-                StartParsing);
+            await BotSessionHandler.RunSession(StartParsing, SessionCts.Token);
         }
         catch (Exception e)
         {
@@ -76,11 +80,29 @@ public static class Program
         keepAlive.WaitOne();
     }
 
-    private static void StartParsing(CqWsSession session)
+    private static void StartParsing(QQBotClient session)
     {
-        _commandParser = new CommandParser(GroupCommands, SpEnvironmentHandler.Environment.Sapphire.CommandPrefixes);
+        _commandParser = new CommandParser(
+            GroupCommands,
+            SpEnvironmentHandler.Environment.Sapphire.CommandPrefixes,
+            (context, identifier) => SettingsDataManager.Instance?.GetValue(context, identifier) ?? true);
 
-        session.UseGroupMessage(context => { _ = _commandParser.ParseAndExecute(context); });
-        session.UsePrivateMessage(context => { _ = _commandParser.ParseAndExecute(context); });
+        session.OnGroupAtMessageCreate += context =>
+        {
+            _ = _commandParser.ParseAndExecute(context);
+            return Task.CompletedTask;
+        };
+
+        session.OnGroupMessageCreate += context =>
+        {
+            _ = _commandParser.ParseAndExecute(context);
+            return Task.CompletedTask;
+        };
+
+        session.OnC2CMessageCreate += context =>
+        {
+            _ = _commandParser.ParseAndExecute(context);
+            return Task.CompletedTask;
+        };
     }
 }

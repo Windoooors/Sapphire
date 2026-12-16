@@ -16,7 +16,7 @@ public static class SpEnvironmentHandler
         {
             Environment = new SpEnvironment
             {
-                NapCat = new NapCatEnvironment(),
+                QqConnection = new QqConnectionEnvironment(),
                 Database = new DatabaseEnvironment(),
                 DivingFish = new DivingFishEnvironment(),
                 Mai = new MaiEnvironment(),

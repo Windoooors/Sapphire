@@ -1,6 +1,5 @@
 using System.Text;
-using EleCho.GoCqHttpSdk.Message;
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Data.Mai;
 using Sapphire.Data.Mai.Dtos;
 using Sapphire.Environments;
@@ -114,7 +113,7 @@ public class BestListCommand : MaiCommandBase
         return result;
     }
 
-    protected override async Task ProcessWithArguments(CommandContext commandContext, CqMessagePostContext context)
+    protected override async Task ProcessWithArguments(CommandContext commandContext, MessageEventBase context)
     {
         var useJp = commandContext.HasFlag("--japan");
         var usePc = commandContext.HasFlag("--play-count");
@@ -127,14 +126,19 @@ public class BestListCommand : MaiCommandBase
         var useAssignedUserId = commandContext.HasFlag("--user");
         var userIdString = commandContext.GetFlag("--user");
 
-        var userId = context.UserId;
+        var userId = GetUserId(context);
+        if (userId == null)
+        {
+            await SendUserIdNullError(context);
+            return;
+        }
 
         if (useAssignedUserId)
         {
             if (userIdString == null || !GroupMemberCommandBase.TryGetUsers(context, userIdString, out var userIds) ||
-                userIds == null || userIds.Length > 1)
+                userIds == null || userIds.Length != 1)
             {
-                await SendMessage(context, ["无效的用户码"]);
+                await SendMessage(context, "无效的用户码");
                 return;
             }
 
@@ -158,13 +162,20 @@ public class BestListCommand : MaiCommandBase
         }, usePc, useFit, useJp);
     }
 
-    protected override async Task Process(CqMessagePostContext context)
+    protected override async Task Process(MessageEventBase context)
     {
-        await ProcessBase(context, context.UserId, (_, _, _, _) => true,
+        var userId = GetUserId(context);
+        if (userId == null)
+        {
+            await SendUserIdNullError(context);
+            return;
+        }
+
+        await ProcessBase(context, userId, (_, _, _, _) => true,
             false, false, false);
     }
 
-    private async Task ProcessBase(CqMessagePostContext context, long userId,
+    private async Task ProcessBase(MessageEventBase context, string userId,
         Func<int, MaiPlayRecord, MaiSongDto, int, bool> filter,
         bool usePc, bool useFit, bool useJpLevel)
     {
@@ -185,7 +196,7 @@ public class BestListCommand : MaiCommandBase
         if (userRecordBytes == null)
         {
             sb.Append("无游玩记录");
-            await SendMessage(context, [sb.ToString()]);
+            await SendMessage(context, sb.ToString());
             return;
         }
 
@@ -196,7 +207,7 @@ public class BestListCommand : MaiCommandBase
 
         if (usePc && totalPc == 0)
         {
-            await SendMessage(context, ["记录中不包含游玩次数信息"]);
+            await SendMessage(context, "记录中不包含游玩次数信息");
             return;
         }
 
@@ -239,7 +250,9 @@ public class BestListCommand : MaiCommandBase
         var queryTime = DateTime.UtcNow - startTime;
         var generationStartTime = DateTime.UtcNow;
 
-        var userName = await GroupMemberCommandBase.GetNickname(userId) ?? "未知";
+        var userName = (IsGroupMessage(context) && GetChatId(context) is { } groupId
+            ? await GroupMemberCommandBase.GetNickname(userId, groupId)
+            : await GroupMemberCommandBase.GetNickname(userId)) ?? "未知";
 
         var dataObject = new BestListData
         {
@@ -253,11 +266,11 @@ public class BestListCommand : MaiCommandBase
             await ImageGenerationHandler.Instance.AddTask(
                 BestListImageGenerator.Generate(dataObject, useJpLevel, useFit));
         var generationTime = DateTime.UtcNow - generationStartTime;
-        await SendMessage(context,
-        [
-            new CqImageMsg("base64://" + imageResult),
-            $"查询用时 {queryTime.TotalMilliseconds}ms，图片生成用时 {generationTime.TotalMilliseconds}ms"
-        ]);
+
+        await SendMessage(
+            context,
+            $"查询用时 {queryTime.TotalMilliseconds}ms，图片生成用时 {generationTime.TotalMilliseconds}ms",
+            imageResult);
     }
 
     public class BestListData
@@ -265,6 +278,6 @@ public class BestListCommand : MaiCommandBase
         public required IEnumerable<(int, MaiPlayRecord)> NewBestList { get; init; }
         public required IEnumerable<(int, MaiPlayRecord)> OldBestList { get; init; }
         public required string UserName { get; init; }
-        public required long UserId { get; set; }
+        public required string UserId { get; set; }
     }
 }

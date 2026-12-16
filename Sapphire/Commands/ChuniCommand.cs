@@ -1,4 +1,4 @@
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Data.Chuni;
 
 namespace Sapphire.Commands;
@@ -16,8 +16,8 @@ public class ChuniCommand : ChuniCommandBase
         DataManager = new ChuniDataManager();
     }
 
-    protected override async Task Process(CqMessagePostContext context)
+    protected override async Task Process(MessageEventBase context)
     {
-        await SendMessage(context, ["chuni"]);
+        await SendMessage(context, "chuni");
     }
 }

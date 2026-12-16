@@ -7,7 +7,7 @@ public record ChuniSongDto
 
     public string WeKanji { get; init; } = "";
     public int StarDifficulty { get; init; } = -1;
-    public required ChuniChartDto[] Charts { get; init; }
+    public List<ChuniChartDto> Charts { get; init; } = [];
     public int CnVersionIndex { get; init; }
     public int JpVersionIndex { get; init; }
     public bool DeletedInJp { get; init; }

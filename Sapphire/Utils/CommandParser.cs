@@ -1,13 +1,17 @@
 using System.Text;
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Commands;
-using Sapphire.Data.Settings;
 using Serilog;
 
 namespace Sapphire.Utils;
 
-public class CommandParser(IEnumerable<CommandBase> rootCommands, string[] commandPrefixes)
+public class CommandParser(
+    IEnumerable<CommandBase> rootCommands,
+    string[] commandPrefixes,
+    Func<MessageEventBase, string, bool>? isSettingEnabled = null)
 {
+    private const int MaxSeenMessageIds = 2048;
+
     private static readonly Dictionary<string, string> Shortcuts = new(StringComparer.OrdinalIgnoreCase)
     {
         { "score", "info -s" },
@@ -19,40 +23,46 @@ public class CommandParser(IEnumerable<CommandBase> rootCommands, string[] comma
         { "f50", "b50 -f" }
     };
 
-    public async Task ParseAndExecute(CqMessagePostContext context)
+    private readonly Lock _dedupLock = new();
+    private readonly Queue<string> _seenMessageOrder = new();
+    private readonly HashSet<string> _seenMessageIds = new(StringComparer.Ordinal);
+
+    public async Task ParseAndExecute(MessageEventBase context)
     {
-        foreach (var rootCommand in rootCommands) await rootCommand.ReceiveDirectly(context);
-
-        if (SettingsDataManager.Instance == null)
+        if (IsDuplicateMessage(context.Message.Id))
             return;
-
-        var commandLine = context.Message.Text;
-
-        foreach (var keyValuePair in Shortcuts)
-            if (commandLine.StartsWith(keyValuePair.Key))
-            {
-                commandLine = keyValuePair.Value + commandLine.Substring(keyValuePair.Key.Length);
-                break;
-            }
-
-        if (string.IsNullOrWhiteSpace(commandLine)) return;
-
-        var tokens = Tokenize(commandLine);
-        if (tokens.Count == 0) return;
-
-        var (matchedCmd, consumedTokens) = MatchCommand(tokens,
-            SettingsDataManager.Instance.GetValue(context, "lite_commands.enabled"));
-        if (matchedCmd == null) return;
-
-        if (!SettingsDataManager.Instance.GetValue(context, matchedCmd.ActivationSettingsIdentifier))
-            return;
-
-        var rawTokens = tokens.Skip(consumedTokens).ToList();
-
-        var commandContext = ExtractFlagsAndArguments(rawTokens, matchedCmd);
 
         try
         {
+            foreach (var rootCommand in rootCommands) await rootCommand.ReceiveDirectly(context);
+
+            var commandLine = NormalizeContent(context.Message.Content);
+            if (string.IsNullOrWhiteSpace(commandLine))
+                return;
+
+            foreach (var keyValuePair in Shortcuts)
+                if (commandLine.StartsWith(keyValuePair.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    commandLine = keyValuePair.Value + commandLine[keyValuePair.Key.Length..];
+                    break;
+                }
+
+            var tokens = Tokenize(commandLine);
+            if (tokens.Count == 0)
+                return;
+            
+            var (matchedCmd, consumedTokens) = MatchCommand(tokens);
+            if (matchedCmd == null)
+                return;
+
+            if (!string.IsNullOrEmpty(matchedCmd.ActivationSettingsIdentifier) &&
+                !(isSettingEnabled?.Invoke(context, matchedCmd.ActivationSettingsIdentifier) ?? true))
+                return;
+
+            var rawTokens = tokens.Skip(consumedTokens).ToList();
+
+            var commandContext = ExtractFlagsAndArguments(rawTokens, matchedCmd);
+
             await matchedCmd.Receive(commandContext, context);
         }
         catch (Exception ex)
@@ -62,6 +72,45 @@ public class CommandParser(IEnumerable<CommandBase> rootCommands, string[] comma
             throw;
 #endif
         }
+    }
+
+    private bool IsDuplicateMessage(string? messageId)
+    {
+        if (string.IsNullOrEmpty(messageId))
+            return false;
+
+        lock (_dedupLock)
+        {
+            if (!_seenMessageIds.Add(messageId))
+                return true;
+
+            _seenMessageOrder.Enqueue(messageId);
+
+            while (_seenMessageIds.Count > MaxSeenMessageIds && _seenMessageOrder.TryDequeue(out var oldest))
+                _seenMessageIds.Remove(oldest);
+
+            return false;
+        }
+    }
+
+    private static string NormalizeContent(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            return string.Empty;
+
+        var span = content.AsSpan().TrimStart();
+
+        // Strip leading <@...> mention tags produced by @bot messages.
+        while (span.StartsWith("<@", StringComparison.Ordinal))
+        {
+            var endBracket = span.IndexOf('>');
+            if (endBracket < 0)
+                break;
+
+            span = span[(endBracket + 1)..].TrimStart();
+        }
+
+        return span.TrimEnd().ToString();
     }
 
     private static CommandContext ExtractFlagsAndArguments(List<string> tokens, CommandBase cmd)
@@ -116,7 +165,7 @@ public class CommandParser(IEnumerable<CommandBase> rootCommands, string[] comma
         return context;
     }
 
-    private (CommandBase? command, int consumedTokensCount) MatchCommand(List<string> tokens, bool withDirectCommands)
+    private (CommandBase? command, int consumedTokensCount) MatchCommand(List<string> tokens)
     {
         if (tokens.Count >= 2 && commandPrefixes.Contains(tokens[0]))
         {
@@ -145,17 +194,15 @@ public class CommandParser(IEnumerable<CommandBase> rootCommands, string[] comma
             if (matchedCmd != null) return (matchedCmd, matchIndex);
         }
 
-        if (withDirectCommands)
-        {
-            var firstToken = tokens[0];
-            var directMatch = FindDirectCommand(rootCommands, firstToken);
-            if (directMatch != null) return (directMatch, 1);
-        }
+
+        var firstToken = tokens[0];
+        var directMatch = FindDirectCommand(rootCommands, firstToken);
+        if (directMatch != null) return (directMatch, 1);
 
         return (null, 0);
     }
 
-    private CommandBase? FindDirectCommand(IEnumerable<CommandBase> commands, string headToken)
+    private static CommandBase? FindDirectCommand(IEnumerable<CommandBase> commands, string headToken)
     {
         foreach (var cmd in commands)
         {
@@ -194,7 +241,8 @@ public class CommandParser(IEnumerable<CommandBase> rootCommands, string[] comma
                 currentToken.Append(c);
             }
 
-        tokens.Add(currentToken.ToString());
+        if (currentToken.Length > 0)
+            tokens.Add(currentToken.ToString());
 
         return tokens;
     }

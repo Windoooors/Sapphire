@@ -4,7 +4,7 @@ namespace Sapphire.Environments;
 
 public record SpEnvironment
 {
-    public required NapCatEnvironment NapCat { get; init; } = new();
+    public required QqConnectionEnvironment QqConnection { get; init; } = new();
     public required DatabaseEnvironment Database { get; init; } = new();
     public required DivingFishEnvironment DivingFish { get; init; } = new();
     public required MaiEnvironment Mai { get; init; } = new();

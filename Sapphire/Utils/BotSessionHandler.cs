@@ -1,84 +1,55 @@
-using EleCho.GoCqHttpSdk;
+using Luolan.QQBot;
 using Sapphire.Environments;
-using Sapphire.Environments.SubEnvironments;
 using Serilog;
 
 namespace Sapphire.Utils;
 
 public class BotSessionHandler
 {
-    private static DateTime _lastHeartbeatTime;
-    private static bool _heartBeating;
+    public QQBotClient? Session { get; private set; }
 
-    private readonly NapCatEnvironment _napCatEnvironment =
-        SpEnvironmentHandler.Environment.NapCat;
-
-    public CqWsSession? Session;
-
-    private static CqWsSession GetSession()
+    private static QQBotClient CreateSession()
     {
-        var napCatEnvironment = SpEnvironmentHandler.Environment.NapCat;
+        var qqConnectionEnvironment = SpEnvironmentHandler.Environment.QqConnection;
 
-        return new CqWsSession(new CqWsSessionOptions
+        if (string.IsNullOrWhiteSpace(qqConnectionEnvironment.AppId) ||
+            string.IsNullOrWhiteSpace(qqConnectionEnvironment.ClientSecret))
         {
-            BaseUri = new Uri("ws://" + napCatEnvironment.Ip + ":" +
-                              napCatEnvironment.Port),
-            AccessToken = napCatEnvironment.Token
-        });
+            Log.Error("AppId and ClientSecret are required in [QqConnection]");
+            Environment.Exit(1);
+        }
+
+        return new QQBotClientBuilder()
+            .WithAppId(qqConnectionEnvironment.AppId)
+            .WithClientSecret(qqConnectionEnvironment.ClientSecret)
+            .WithIntents(Intents.Default | Intents.GroupAndC2C)
+            .WithWebSocketMaxReconnectAttempts(int.MaxValue)
+            .Build();
     }
 
-    public async Task RunSession(CancellationToken cancellationToken, Action<CqWsSession> onSessionConnected)
+    public async Task RunSession(Action<QQBotClient> configureSession, CancellationToken cancellationToken = default)
     {
-        _lastHeartbeatTime = DateTime.UtcNow;
+        Session = CreateSession();
 
-        while (true)
+        Session.OnReady += readyEvent =>
         {
-            if (cancellationToken.IsCancellationRequested)
-                break;
+            Log.Information("Connected with QQ Bot as {Username} (SessionId: {SessionId})",
+                readyEvent.User?.Username, readyEvent.SessionId);
+            return Task.CompletedTask;
+        };
 
-            if ((DateTime.UtcNow - _lastHeartbeatTime).TotalMilliseconds >= _napCatEnvironment.HeartBeatInterval)
-                _heartBeating = false;
+        configureSession(Session);
 
-            if (Session == null || !Session.IsConnected || !_heartBeating)
-            {
-                Log.Information("Trying to connect with NapCat");
+        await Session.StartAsync(cancellationToken);
+    }
 
-                if (Session != null)
-                    await Session.StopAsync();
+    public async Task StopAsync()
+    {
+        if (Session == null)
+            return;
 
-                Session?.Dispose();
-
-                Session = GetSession();
-
-                var sessionStartTask = Session.StartAsync();
-                var delayTask = Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
-
-                var completedTask = await Task.WhenAny(sessionStartTask, delayTask);
-
-                if (completedTask == delayTask) continue;
-
-                if (Session.IsConnected)
-                {
-                    if (!_heartBeating)
-                    {
-                        onSessionConnected?.Invoke(Session);
-
-                        Log.Information("Connected with NapCat");
-                    }
-
-                    _heartBeating = true;
-                    _lastHeartbeatTime = DateTime.UtcNow;
-                }
-
-                Session.UseHeartbeat(async (_, next) =>
-                {
-                    _lastHeartbeatTime = DateTime.UtcNow;
-
-                    await next.Invoke();
-                });
-            }
-
-            Thread.Sleep(1000);
-        }
+        await Session.StopAsync();
+        Session.Dispose();
+        Session = null;
     }
 }

@@ -1,5 +1,5 @@
 ﻿using System.Text;
-using EleCho.GoCqHttpSdk.Post;
+using Luolan.QQBot.Events;
 using Sapphire.Environments;
 
 namespace Sapphire.Commands.MaiCommands;
@@ -94,7 +94,7 @@ public class ToleranceCommand : MaiCommandBase
         ];
     }
 
-    protected override async Task ProcessWithArguments(CommandContext commandContext, CqMessagePostContext context)
+    protected override async Task ProcessWithArguments(CommandContext commandContext, MessageEventBase context)
     {
         if (string.IsNullOrEmpty(commandContext.Argument))
         {
@@ -117,16 +117,13 @@ public class ToleranceCommand : MaiCommandBase
         if (songs.Length != 1)
         {
             await SendMessage(context,
-            [
                 BuildSongListString(songs,
                     $"{SpEnvironmentHandler.Environment.Sapphire.CommandPrefixes[0]} mai tolerance SID{songs[0].SapphireId} -sssp",
-                    $"查询歌曲 {NormalizeSongNameString(songs[0])} 的 SSS+ 分数线")
-            ]);
+                    $"查询歌曲 {NormalizeSongNameString(songs[0])} 的 SSS+ 分数线"));
             return;
         }
 
         var song = songs[0];
-
         var charts = song.Charts;
 
         var levelIndex = 3;
@@ -144,7 +141,7 @@ public class ToleranceCommand : MaiCommandBase
 
         if (charts.Count - 1 < levelIndex)
         {
-            await SendMessage(context, ["不支持的难度参数"]);
+            await SendMessage(context, "不支持的难度参数");
             return;
         }
 
@@ -153,7 +150,6 @@ public class ToleranceCommand : MaiCommandBase
         if (commandContext.HasFlag("--custom"))
         {
             var achievementString = commandContext.GetFlag("--custom");
-
             achievement = float.TryParse(achievementString, out var tempAchievement) ? tempAchievement : achievement;
         }
 
@@ -170,9 +166,9 @@ public class ToleranceCommand : MaiCommandBase
         if (commandContext.HasFlag("--s"))
             achievement = 97f;
 
-        if (achievement < 0 || achievement > 101)
+        if (achievement is < 0 or > 101)
         {
-            await SendMessage(context, ["不支持的达成率参数"]);
+            await SendMessage(context, "不支持的达成率参数");
             return;
         }
 
@@ -228,6 +224,7 @@ public class ToleranceCommand : MaiCommandBase
             $"或打出 {goodCount} 个 GOOD TAP （-{singleGoodTapAchievementLoss:F4}%/GOOD (250) TAP）");
         stringBuilder.AppendLine(
             $"或打出 {missCount} 个 MISS TAP （-{singleMissTapAchievementLoss:F4}%/MISS (0) TAP）");
+
         if (commandContext.HasFlag("--detailed"))
         {
             stringBuilder.AppendLine("\n附：");
@@ -244,22 +241,15 @@ public class ToleranceCommand : MaiCommandBase
 
             stringBuilder.AppendLine("");
 
-            stringBuilder.AppendLine(
-                $"-{25f / totalBreakScore:F4}%/PERFECT (2550) BREAK");
-            stringBuilder.AppendLine(
-                $"-{50f / totalBreakScore:F4}%/PERFECT (2500) BREAK");
-            stringBuilder.AppendLine(
-                $"-{50000f / totalBasicScore + 60f / totalBreakScore:F4}%/GREAT (2000) BREAK");
-            stringBuilder.AppendLine(
-                $"-{100000f / totalBasicScore + 60f / totalBreakScore:F4}%/GREAT (1500) BREAK");
-            stringBuilder.AppendLine(
-                $"-{125000f / totalBasicScore + 60f / totalBreakScore:F4}%/GREAT (1250) BREAK");
-            stringBuilder.AppendLine(
-                $"-{150000f / totalBasicScore + 70f / totalBreakScore:F4}%/GOOD (1000) BREAK");
-            stringBuilder.AppendLine(
-                $"-{250000f / totalBasicScore + 100f / totalBreakScore:F4}%/MISS (0) BREAK");
+            stringBuilder.AppendLine($"-{25f / totalBreakScore:F4}%/PERFECT (2550) BREAK");
+            stringBuilder.AppendLine($"-{50f / totalBreakScore:F4}%/PERFECT (2500) BREAK");
+            stringBuilder.AppendLine($"-{50000f / totalBasicScore + 60f / totalBreakScore:F4}%/GREAT (2000) BREAK");
+            stringBuilder.AppendLine($"-{100000f / totalBasicScore + 60f / totalBreakScore:F4}%/GREAT (1500) BREAK");
+            stringBuilder.AppendLine($"-{125000f / totalBasicScore + 60f / totalBreakScore:F4}%/GREAT (1250) BREAK");
+            stringBuilder.AppendLine($"-{150000f / totalBasicScore + 70f / totalBreakScore:F4}%/GOOD (1000) BREAK");
+            stringBuilder.AppendLine($"-{250000f / totalBasicScore + 100f / totalBreakScore:F4}%/MISS (0) BREAK");
         }
 
-        await SendMessage(context, [stringBuilder.ToString().Trim()]);
+        await SendMessage(context, stringBuilder.ToString().Trim());
     }
 }

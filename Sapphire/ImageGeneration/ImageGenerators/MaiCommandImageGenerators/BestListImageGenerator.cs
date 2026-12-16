@@ -39,6 +39,10 @@ public static class BestListImageGenerator
 
     public static async Task<string> Generate(BestListCommand.BestListData data, bool useJpLevel, bool useFit)
     {
+        using var userAvatar = await ImageGeneratorFunctions.GetUserAvatarAsync(data.UserId);
+        if (userAvatar.Width != 100 || userAvatar.Height != 100)
+            userAvatar.Mutate(y => y.Resize(100, 100));
+
         using var backgroundImage = new Image<Rgba32>(2880, 2200, ColorPalette.BackgroundColor.ToPixel<Rgba32>());
 
         backgroundImage.Mutate(x =>
@@ -83,11 +87,6 @@ public static class BestListImageGenerator
                 x.DrawImage(itemImage, new Point(left, top), 1f);
                 newCount++;
             }
-
-            using var userAvatar = ImageGeneratorFunctions.GetUserAvatar(data.UserId);
-
-            if (userAvatar.Width != 100 || userAvatar.Height != 100)
-                userAvatar.Mutate(y => y.Resize(100, 100));
 
             x.DrawImage(userAvatar, new Point(2694, 97), 1f);
 
