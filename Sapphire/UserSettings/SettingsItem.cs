@@ -228,7 +228,8 @@ public static class SettingsItems
         { "marry.enabled", true },
         { "group_member_alias.enabled", true },
         { "rape.enabled", true },
-        { "gay_factor.enabled", true }
+        { "gay_factor.enabled", true },
+        { "whoami.enabled", true },
     };
 }
 

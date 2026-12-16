@@ -42,9 +42,14 @@ public abstract class GroupMemberCommandBase : CommandBase
                 return true;
             }
 
-            var predicate = GroupMemberSearchCommand.CreateMemberAliasPredicate(trimmedKey, groupId);
-            result.AddRange(manager.AliasedUserIds.Where(predicate).Select(x => x.userId));
+            var aliasPredicate = GroupMemberSearchCommand.CreateMemberAliasPredicate(trimmedKey, groupId);
+            var namePredicate = GroupMemberSearchCommand.CreateNamePredicate(trimmedKey, groupId);
+            result.AddRange(manager.AliasedUserIds.Where(aliasPredicate).Select(x => x.userId));
 
+            if (GroupMemberDataManager.Instance != null)
+                result.AddRange(GroupMemberDataManager.Instance.GroupMembers.Where(x => x.Key.GroupOpenId == groupId)
+                    .Where(x => namePredicate((x.Key.GroupOpenId, x.Key.UserOpenId))).Select(x => x.Key.UserOpenId));
+            
             if (result.Count > 0)
             {
                 userIds = result.Distinct(StringComparer.Ordinal).ToArray();

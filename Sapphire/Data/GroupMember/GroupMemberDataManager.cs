@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Luolan.QQBot.Events;
 using Luolan.QQBot.Models;
 using Microsoft.EntityFrameworkCore;
@@ -61,40 +63,33 @@ public class GroupMemberDataManager
 
     public Dictionary<string, HashSet<string>> UserPool { get; } = new(StringComparer.Ordinal);
 
+    public IReadOnlyDictionary<string, UserDto> Users => _users;
+    public IReadOnlyDictionary<(string GroupOpenId, string UserOpenId), GroupMemberDto> GroupMembers => _groupMembers;
+
     public async Task RememberFromMessageAsync(MessageEventBase context)
     {
         var author = context.Message.Author;
-        var member = context.Message.Member;
         var groupOpenId = CommandBase.IsGroupMessage(context) ? context.Message.GroupOpenId : null;
 
-        await RememberAuthorOrMentionAsync(author, member, groupOpenId);
-
-        if (context.Message.Mentions is { Count: > 0 } mentions)
-            foreach (var mention in mentions)
-            {
-                if (mention.Bot == true)
-                    continue;
-
-                await RememberAuthorOrMentionAsync(mention, null, groupOpenId);
-            }
-    }
-
-    private async Task RememberAuthorOrMentionAsync(User? user, Member? member, string? groupOpenId)
-    {
-        var userOpenId = ResolveUserOpenId(user);
+        var userOpenId = ResolveUserOpenId(author);
         if (string.IsNullOrWhiteSpace(userOpenId))
             return;
 
-        var avatarOpenId = FirstNonEmpty(user?.UserOpenId, user?.MemberOpenId, user?.Id, userOpenId);
-        var avatarUrl = FirstNonEmpty(user?.Avatar, member?.User?.Avatar, BuildDefaultAvatarUrl(avatarOpenId));
-        var userName = FirstNonEmpty(user?.Username, member?.User?.Username);
-
-        await CacheAndPersistUserAsync(userOpenId, userName, avatarUrl, member?.Nick);
+        var avatarOpenId = FirstNonEmpty(author?.UserOpenId, author?.MemberOpenId, author?.Id, userOpenId);
+        var avatarUrl = FirstNonEmpty(author?.Avatar, BuildDefaultAvatarUrl(avatarOpenId));
+        var userName = author?.Username;
+        
+        await CacheAndPersistUserAsync(userOpenId, userName, avatarUrl);
 
         if (!string.IsNullOrWhiteSpace(groupOpenId))
         {
-            var groupMemberOpenId = FirstNonEmpty(user?.MemberOpenId, user?.Id, userOpenId);
-            var groupNickname = FirstNonEmpty(member?.Nick, userName);
+            var nickname = (context.RawData?.TryGetProperty("author", out var authorElement) ?? false) &&
+                           authorElement.TryGetProperty("member_nickname", out var prop)
+                ? prop.GetString()
+                : null;
+            
+            var groupMemberOpenId = FirstNonEmpty(author?.MemberOpenId, author?.Id, userOpenId);
+            var groupNickname = FirstNonEmpty(nickname, userName);
             await CacheAndPersistGroupMemberAsync(groupOpenId, userOpenId, groupMemberOpenId, groupNickname);
         }
     }
@@ -628,5 +623,12 @@ public class GroupMemberDataManager
     private static string Truncate(string value, int maxLength)
     {
         return value.Length <= maxLength ? value : value[..maxLength];
+    }
+
+    private static string? GetNicknameFromRawData(string rawData)
+    {
+        var node =JsonNode.Parse(rawData);
+        if (node == null) return null;
+        return node["author"]?["member_nickname"]?.GetValue<string>();
     }
 }

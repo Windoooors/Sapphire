@@ -95,7 +95,7 @@ public static class Program
 
         session.OnGroupMessageCreate += context =>
         {
-            _ = _commandParser.ParseAndExecute(context);
+            _ = _commandParser.ParseAndExecute(context);    
             return Task.CompletedTask;
         };
 

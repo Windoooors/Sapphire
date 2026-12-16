@@ -37,11 +37,43 @@ public class GroupMemberSearchCommand : GroupMemberCommandBase
         }
 
         var aliasPredicate = CreateMemberAliasPredicate(commandContext.Argument, groupId);
-        var searchResult = GroupMemberDataManager.Instance.AliasedUserIds.Where(aliasPredicate);
+        var namePredicate = CreateNamePredicate(commandContext.Argument, groupId);
+        var searchResult = GroupMemberDataManager.Instance.AliasedUserIds.Where(aliasPredicate).ToList();
+        searchResult.AddRange(GroupMemberDataManager.Instance.GroupMembers.Where(x => x.Key.GroupOpenId == groupId)
+            .Where(x => namePredicate((x.Key.GroupOpenId, x.Key.UserOpenId))).Select(x => x.Key));
 
         await SendMessage(context, await BuildSearchResultString(searchResult));
     }
+    
+    public static Func<(string groupId, string userId), bool> CreateNamePredicate(string? value, string groupId)
+    {
+        if (value?.Length == 0)
+            return x => x.groupId == groupId;
 
+        var inputKey = (value ?? "").ToLowerInvariant();
+        if (inputKey.Length == 0)
+            return x => x.groupId == groupId;
+
+        var manager = GroupMemberDataManager.Instance;
+
+        if (manager == null) return x => x.groupId == groupId;
+
+        var members = manager.GroupMembers.Where(pair => pair.Key.GroupOpenId == groupId);
+        var users = manager.Users;
+
+        return x =>
+        {
+            var inGroup = x.groupId == groupId;
+            var member = members.FirstOrDefault(y => y.Key.UserOpenId == x.userId).Value;
+            var nicknameMatch = member.GroupNickname
+                .Contains(inputKey, StringComparison.OrdinalIgnoreCase);
+            var user = users[member.UserOpenId];
+            var usernameMatch = user.UserName.Contains(inputKey, StringComparison.OrdinalIgnoreCase);
+            
+            return inGroup && (nicknameMatch || usernameMatch);
+        };
+    }
+    
     public static Func<(string groupId, string userId), bool> CreateMemberAliasPredicate(string? value, string groupId)
     {
         if (value?.Length == 0)
@@ -53,7 +85,7 @@ public class GroupMemberSearchCommand : GroupMemberCommandBase
 
         return x => x.groupId == groupId &&
                     (GroupMemberDataManager.Instance?.AliasSearchKeys.TryGetValue(x, out var keys) ?? false) &&
-                    keys.Any(y => y.Contains(inputKey, StringComparison.Ordinal));
+                    keys.Any(y => y.Contains(inputKey, StringComparison.OrdinalIgnoreCase));
     }
 
     private static async Task<string> BuildSearchResultString(IEnumerable<(string groupId, string userId)> userIds)
